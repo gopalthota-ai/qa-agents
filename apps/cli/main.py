@@ -73,7 +73,7 @@ def registry_list(domain: str | None = None) -> None:
 
 @bench_app.command("models")
 def bench_models_cmd(models: Annotated[list[str] | None, typer.Option("--model", "-m")] = None, provider: str = "local-ollama",
-                     n: int = 10, out: Path = Path("benchmarks/baselines/model-scorecard.json")) -> None:
+                     n: int = 10, think: bool = False, out: Path = Path("benchmarks/baselines/model-scorecard.json")) -> None:
     """Structured-output validity, latency and tok/s per candidate model."""
     from qa_core.model_gateway import ModelGateway, load_config
     from qa_core.model_gateway.bench import bench_models
@@ -81,7 +81,7 @@ def bench_models_cmd(models: Annotated[list[str] | None, typer.Option("--model",
     gw = ModelGateway(load_config())
     if not models:
         models = sorted({r.model for r in gw.config.roles.values() if r.provider == provider})
-    report = bench_models(gw, provider, models, n=n, out=out)
+    report = bench_models(gw, provider, models, n=n, out=out, think=think)
     console.print_json(json.dumps(report))
 
 

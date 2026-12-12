@@ -28,10 +28,11 @@ PROBES = [
 ]
 
 
-def bench_models(gw: ModelGateway, provider: str, models: list[str], n: int = 10, out: Path | None = None) -> dict:
+def bench_models(gw: ModelGateway, provider: str, models: list[str], n: int = 10, out: Path | None = None,
+                 think: bool | None = False) -> dict:
     prov = gw.provider(provider)
     schema = _ImpactProbe.model_json_schema()
-    report: dict = {"provider": provider, "n_per_model": n, "models": {}}
+    report: dict = {"provider": provider, "n_per_model": n, "think": think, "models": {}}
     for model in models:
         ok = 0
         lat: list[int] = []
@@ -41,7 +42,7 @@ def bench_models(gw: ModelGateway, provider: str, models: list[str], n: int = 10
             prompt = PROBES[i % len(PROBES)]
             req = CompletionRequest(model=model, messages=[
                 ChatMessage(role="system", content="You are a software quality engineer. Answer with JSON only."),
-                ChatMessage(role="user", content=prompt)], json_schema=schema, temperature=0.1)
+                ChatMessage(role="user", content=prompt)], json_schema=schema, temperature=0.1, think=think)
             try:
                 resp = prov.complete(req)
                 _ImpactProbe.model_validate_json(_extract_json(resp.text))

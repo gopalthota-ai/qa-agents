@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -74,7 +73,11 @@ class Coordinator:
             raise PermissionError(f"job {job.id} is {job.status}: {job.status_reason}")
         runner = self.ctx.runners[runner_name]
         cancel = self._cancel[job.id]
-        workdir = Path(tempfile.mkdtemp(prefix=f"qa-{job.id}-"))
+        # Under the workspace (not the system temp dir): Docker Desktop only shares user paths, and keeping
+        # it here makes the work area auditable. World-writable so the non-root sandbox user can write results.
+        workdir = self.ctx.workspace_root / "work" / job.id
+        workdir.mkdir(parents=True, exist_ok=True)
+        workdir.chmod(0o777)
         job.status, job.started_at = JobStatus.RUNNING, now()
         self.ctx.audit.record("kernel", "job.start", job.id, runner=runner_name, workdir=str(workdir))
         try:
@@ -90,7 +93,8 @@ class Coordinator:
             hashes: list[str] = []
             for kind, data, name in ((EvidenceKind.LOG, res.stdout, "stdout"), (EvidenceKind.LOG, res.stderr, "stderr")):
                 if data:
-                    hashes.append(self.ctx.evidence.put(job.id, kind, data, job.plugin_id, {"stream": name}).sha256)
+                    hashes.append(self.ctx.evidence.put(job.id, kind, data, job.plugin_id,
+                                                        {"stream": name, **res.labels}).sha256)
             for p in sorted(workdir.glob("*.json")):
                 hashes.append(self.ctx.evidence.put(job.id, EvidenceKind.RESULT, p.read_bytes(), job.plugin_id,
                                                     {"file": p.name, **res.labels}).sha256)

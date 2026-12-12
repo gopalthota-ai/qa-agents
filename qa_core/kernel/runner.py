@@ -49,7 +49,7 @@ class DockerRunner:
         cmd = ["docker", "run", "--rm", "--name", self._container_name(job),
                "--cpus", str(job.quota.cpus), "--memory", f"{job.quota.memory_mb}m",
                "--pids-limit", "512", "--read-only", "--tmpfs", f"/tmp:rw,size={job.quota.disk_mb}m",
-               "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--user", "65534:65534",
                "-v", f"{workdir}:/work:rw", "-w", "/work",
                "-e", "QA_JOB_ID=" + job.id]
         if self.source_dir:
@@ -62,13 +62,16 @@ class DockerRunner:
         cmd += [job.image, *job.command]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         timed_out = cancelled = False
+        done = threading.Event()
 
         def watch() -> None:
             nonlocal cancelled
-            while proc.poll() is None:
-                if cancel.wait(0.2):
+            while not done.is_set():
+                if cancel.wait(0.2) and proc.poll() is None:
                     cancelled = True
                     subprocess.run(["docker", "kill", self._container_name(job)], capture_output=True, check=False)
+                    return
+                if cancel.is_set():
                     return
 
         t = threading.Thread(target=watch, daemon=True)
@@ -79,7 +82,7 @@ class DockerRunner:
             timed_out = True
             subprocess.run(["docker", "kill", self._container_name(job)], capture_output=True, check=False)
             out, err = proc.communicate()
-        cancel.set()
+        done.set()
         t.join(timeout=1)
         return RunResult(proc.returncode or 0, out, err, timed_out=timed_out, cancelled=cancelled, labels=labels)
 
