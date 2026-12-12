@@ -13,7 +13,9 @@ by any team against their own repositories, frameworks, trackers and environment
 
 ## Status
 
-Phase 0 (secure foundation) in progress. See `docs/plan.md` for the approved architecture and roadmap.
+Phases 0–2 complete: secure execution kernel, product intelligence (`docs/intelligence.md`) and quality planning
+(`docs/planning.md`). Phase 3 (automation and regression execution, the MVP) is next. See `docs/plan.md` for the
+approved architecture and roadmap.
 
 ## Principles
 
@@ -46,7 +48,9 @@ uv run pytest
 | `qa_core/model_gateway` + `config/models.yaml` | Provider adapters, capability detection, routing |
 | `qa_core/kernel` | Execution Kernel: coordinator, sandbox runner, environments, evidence, manifests, audit |
 | `intelligence/` | Product Intelligence Engine (analyzers, knowledge graph, test mapping) |
-| `agents/` | The ten LLM-invoking roles |
+| `agents/` | The ten LLM-invoking roles, templates and the Auditor |
+| `qa_core/orchestration` | LangGraph planning workflows and the quality package renderer |
+| `qa_core/cohorts`, `qa_core/profiles` | Customer Cohort Intelligence; execution profiles |
 | `plugins/` | Testing plugins (Playwright, pytest, k6, Toxiproxy, Semgrep, ...) and the plugin SDK |
 | `execution/` | Executors (human, browser-use, Grok stub), verifier, failure classifier |
 | `integrations/` | GitHub, GitLab, Jira, Confluence, test management |

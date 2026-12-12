@@ -13,7 +13,7 @@ from .analyzers.base import TEXT_LANGS, detect
 from .analyzers.python_analyzer import module_name
 from .graph.model import BlindSpot, Edge, EdgeType, Node, NodeType, Snapshot
 from .graph.store import GraphStore
-from .history import History, collect, git_branch, git_sha
+from .history import History, collect, git_branch, git_dirty, git_sha
 from .resolve import GlobalIndex, Resolver
 
 SHARED_TYPES = {NodeType.TABLE, NodeType.FLAG, NodeType.PACKAGE, NodeType.BOUNDARY}
@@ -92,13 +92,15 @@ class Indexer:
         snap.tiers = self._tiers(snap.id, files, analyses, base)
         parse_errors = [e for fa in analyses for e in fa.parse_errors] + (self._carried(base, "parse_errors", to_analyze) if incremental else [])
         dynamic = [f"{fa.path}:{d}" for fa in analyses for d in fa.dynamic] + (self._carried(base, "dynamic", to_analyze) if incremental else [])
-        snap.stats = {**self.store.counts(snap.id), "files": len(files), "analyzed": len(to_analyze), "resolution_" + "total": sum(res.stats.values()),
-                      **{f"resolution_{k}": v for k, v in res.stats.items()}, **{f"skipped_{k.split(':')[1]}": v for k, v in skipped.items()},
+        rstats = res.stats if not incremental else self._merge_stats(base, res.stats, to_analyze)
+        snap.stats = {**self.store.counts(snap.id), "files": len(files), "analyzed": len(to_analyze), "resolution_" + "total": sum(rstats.values()),
+                      **{f"resolution_{k}": v for k, v in rstats.items()}, **{f"skipped_{k.split(':')[1]}": v for k, v in skipped.items()},
                       "history_commits": hist.commits, "duration_ms": int((time.time() - t0) * 1000)}
         snap.blind_spots = self._blind_spots(snap, parse_errors, dynamic, skipped, hist)
-        snap.scores = self._scores(snap, res.stats if not incremental else self._merge_stats(base, res.stats, to_analyze))
+        snap.scores = self._scores(snap, rstats)
         snap.scores.snapshot_fresh = (git_sha(self.root) or "nogit") == sha
         snap.stats["mode"] = 1 if mode == "incremental" else 0
+        snap.stats["dirty"] = 1 if git_dirty(self.root) else 0
         self.store.save_snapshot(snap)
         self.progress(f"{mode} index done in {snap.stats['duration_ms']} ms")
         return snap

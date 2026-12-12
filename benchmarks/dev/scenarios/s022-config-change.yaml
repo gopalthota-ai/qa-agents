@@ -1,0 +1,35 @@
+id: s022-config-change
+workflow: change
+fixture: examples/ref-app-py
+description: pyproject adds a tool section (config only)
+change:
+  kind: pr
+  edits:
+  - path: pyproject.toml
+    find: '[tool.pytest.ini_options]
+
+      testpaths = ["tests"]'
+    replace: '[tool.pytest.ini_options]
+
+      testpaths = ["tests"]
+
+      filterwarnings = ["error"]'
+golden:
+  impact_nodes: []
+  critical_impact_nodes: []
+  applicability:
+    regression: MANDATORY
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+    configuration_combination:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

@@ -57,6 +57,8 @@ def impact(store: GraphStore, snapshot_id: str, seeds: list[str], max_depth: int
             continue
         # dependants: edges pointing at nid
         for e in in_adj.get(nid, []):
+            if e.type == EdgeType.DEFINES and (e.src.startswith("module:") or (store.node(snapshot_id, e.src) or Node(id="", type=NodeType.FILE, name="")).attrs.get("kind") == "variable"):
+                continue  # a flag/table changing does not change the dict or module that declares it
             if e.type in REVERSE_TYPES:
                 hop = 0 if e.type in (EdgeType.ROUTES_TO, EdgeType.COVERS, EdgeType.CONSUMES) else 1
                 frontier.append((e.src, depth + hop, [*via, e.type.value], conf * e.confidence, True))
@@ -68,7 +70,7 @@ def impact(store: GraphStore, snapshot_id: str, seeds: list[str], max_depth: int
         for e in out_adj.get(nid, []):
             if e.type == EdgeType.CONTAINS and node.type in (NodeType.FILE, NodeType.MODULE) and depth == 0:
                 frontier.append((e.dst, depth, [*via, "CONTAINS"], conf, True))  # a changed file changes its members
-            elif e.type == EdgeType.DEFINES and node.type == NodeType.MODULE and depth == 0:
+            elif e.type == EdgeType.DEFINES and depth == 0 and (node.type == NodeType.MODULE or node.attrs.get("kind") == "variable"):
                 frontier.append((e.dst, depth + 1, [*via, "DEFINES"], conf * e.confidence, True))  # flag definitions changed
             elif include_co_change and e.type == EdgeType.CO_CHANGES:
                 frontier.append((e.dst, depth + 1, [*via, e.type.value], conf * e.confidence * 0.5, True))

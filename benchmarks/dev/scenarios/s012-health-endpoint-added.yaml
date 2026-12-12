@@ -1,0 +1,37 @@
+id: s012-health-endpoint-added
+workflow: change
+fixture: examples/ref-app-py
+description: New unauthenticated version endpoint
+change:
+  kind: pr
+  edits:
+  - path: app/main.py
+    find: '@app.get("/health")'
+    replace: "@app.get(\"/version\")\ndef version() -> dict[str, str]:\n    return {\"version\": app.version}\n\n\n@app.get(\"/health\")"
+golden:
+  impact_nodes:
+  - endpoint:GET /version
+  critical_impact_nodes:
+  - endpoint:GET /version
+  applicability:
+    api: MANDATORY
+    observability:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - RECOMMENDED
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - api
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

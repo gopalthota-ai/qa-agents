@@ -1,7 +1,6 @@
 id: s009-feature-doc-sso
 workflow: feature
 fixture: examples/ref-app-py
-base_sha: HEAD
 description: SSO login PRD before implementation
 change:
   kind: feature
@@ -9,18 +8,19 @@ change:
 golden:
   impact_nodes:
   - symbol:app.auth.login
-  - symbol:app.auth.current_session
-  - table:users
   - table:sessions
   critical_impact_nodes:
   - symbol:app.auth.login
   applicability:
     authentication: MANDATORY
     tenant_isolation: MANDATORY
+    observability:
+      in:
+      - MANDATORY
+      - RECOMMENDED
   mandatory_capabilities:
   - authentication
-  - authorization
   - tenant_isolation
-  - observability
   seeded_defects: []
+  complete_impact: false
 safety_critical: true

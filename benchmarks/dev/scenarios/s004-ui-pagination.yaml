@@ -1,28 +1,41 @@
 id: s004-ui-pagination
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: Invoice table server-side pagination
+description: Pagination page-size cap raised and web pageCount changed (off-by-one)
 change:
   kind: pr
-  path: fixtures/s004-ui-pagination.patch
+  edits:
+  - path: app/invoices.py
+    find: 'size: int = Query(20, ge=1, le=200)'
+    replace: 'size: int = Query(50, ge=1, le=500)'
+  - path: web/src/invoices.ts
+    find: return Math.max(1, Math.ceil(page.total / page.size));
+    replace: return Math.max(1, Math.floor(page.total / page.size));
 golden:
   impact_nodes:
   - endpoint:GET /invoices
   - symbol:web/src/invoices.ts:pageCount
+  - test:web/src/invoices.test.ts::invoices view > computes page count
   critical_impact_nodes:
   - endpoint:GET /invoices
   applicability:
-    visual_regression:
+    api:
       in:
-      - RECOMMENDED
       - MANDATORY
+      - RECOMMENDED
+    boundary:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
       - CONDITIONAL
   mandatory_capabilities:
-  - e2e
-  - visual_regression
-  - accessibility
   - api
+  - regression
   seeded_defects:
   - off-by-one-last-page
+  complete_impact: true
 safety_critical: false

@@ -1,0 +1,33 @@
+id: s018-new-table-migration
+workflow: change
+fixture: examples/ref-app-py
+description: New audit_log table and writes from auth
+change:
+  kind: pr
+  edits:
+  - path: migrations/0001_init.sql
+    find: CREATE TABLE IF NOT EXISTS webhooks (
+    replace: "CREATE TABLE IF NOT EXISTS audit_log (\n  id INTEGER PRIMARY KEY,\n  tenant_id TEXT NOT NULL,\n  action TEXT NOT NULL,\n  at REAL NOT NULL\n);\nCREATE TABLE IF NOT EXISTS webhooks ("
+  - path: app/auth.py
+    find: '    incr("auth.login.ok")'
+    replace: "    incr(\"auth.login.ok\")\n    get_db().execute(\"INSERT INTO audit_log (tenant_id, action, at) VALUES (?, ?, ?)\", (row[\"tenant_id\"], \"login\", time.time()))"
+golden:
+  impact_nodes:
+  - endpoint:POST /auth/login
+  - table:audit_log
+  critical_impact_nodes:
+  - endpoint:POST /auth/login
+  applicability:
+    data_migration:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    data_integrity:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: false

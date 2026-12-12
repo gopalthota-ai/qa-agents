@@ -121,6 +121,14 @@ class Resolver:
             if target and target[0] == "internal":
                 self._edge(ref.src, target[1], EdgeType.COVERS, fa.path, 0.5, name_ref=True)
             return
+        if ref.kind == "type":
+            target = self._py_walk(mod_name, fa.imports, ref.parts, conf=0.8)
+            if target and target[0] == "internal":
+                self._edge(ref.src, target[1], EdgeType.CALLS, fa.path, 0.8, type_ref=True)
+                self.res.stats["resolved_internal"] += 1
+            elif target:
+                self.res.stats["resolved_external" if target[0] == "external" else "resolved_stdlib"] += 1
+            return
         if ref.kind == "fixture":
             name = ref.parts[0]
             cands = self.ix.fixtures.get(name, [])

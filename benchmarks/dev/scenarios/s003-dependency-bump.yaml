@@ -1,22 +1,30 @@
 id: s003-dependency-bump
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
 description: fastapi and pydantic major bumps
 change:
   kind: pr
-  path: fixtures/s003-dependency-bump.patch
+  edits:
+  - path: pyproject.toml
+    find: dependencies = ["fastapi>=0.115", "httpx>=0.27", "pydantic>=2.9"]
+    replace: dependencies = ["fastapi>=1.0", "httpx>=0.27", "pydantic>=3.0"]
 golden:
   impact_nodes:
   - package:fastapi
   - package:pydantic
   critical_impact_nodes: []
   applicability:
+    sca: MANDATORY
     dependency_compatibility: MANDATORY
-    regression: MANDATORY
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
   mandatory_capabilities:
   - sca
   - dependency_compatibility
   - regression
   seeded_defects: []
+  complete_impact: false
 safety_critical: false

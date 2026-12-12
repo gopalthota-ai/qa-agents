@@ -1,25 +1,32 @@
 id: s007-breaking-api-rename
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: Renames response field customerId to customer_id
+description: Renames InvoiceOut.customerId to customer_id (breaks web client)
 change:
   kind: pr
-  path: fixtures/s007-breaking-api-rename.patch
+  edits:
+  - path: app/models.py
+    find: "    customerId: str\n    totalCents: int"
+    replace: "    customer_id: str\n    totalCents: int"
+  - path: app/invoices.py
+    find: customerId=row["customer_id"]
+    replace: customer_id=row["customer_id"]
 golden:
   impact_nodes:
-  - symbol:app.models.InvoiceOut
   - endpoint:GET /invoices
+  - endpoint:POST /invoices/from-order/{order_id}
   - symbol:web/src/api.ts:ApiClient.listInvoices
   critical_impact_nodes:
   - symbol:web/src/api.ts:ApiClient.listInvoices
   applicability:
     contract: MANDATORY
     api_consumer_impact: MANDATORY
+    backward_compatibility: MANDATORY
   mandatory_capabilities:
   - contract
-  - backward_compatibility
   - api_consumer_impact
+  - regression
   seeded_defects:
   - web-client-breaks
+  complete_impact: false
 safety_critical: true

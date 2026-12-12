@@ -69,8 +69,17 @@ class GraphStore:
 
     # -- writes ----------------------------------------------------------------------------------
     def add_nodes(self, snapshot_id: str, nodes: Iterable[Node]) -> None:
-        self.conn.executemany("INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?)",
-                              [(snapshot_id, n.id, n.type.value, n.name, n.path, n.model_dump_json()) for n in nodes])
+        """Upsert. A later bare reference (e.g. `table:users` seen in SQL) merges into, never erases, a richer definition."""
+        rows = []
+        for n in nodes:
+            cur = self.conn.execute("SELECT doc FROM nodes WHERE snapshot_id = ? AND id = ?", (snapshot_id, n.id)).fetchone()
+            if cur:
+                old = Node.model_validate_json(cur[0])
+                merged = old.model_copy(update={"attrs": {**old.attrs, **n.attrs}, "path": n.path or old.path, "span": n.span or old.span,
+                                                "lang": n.lang or old.lang, "tier": n.tier or old.tier})
+                n = merged
+            rows.append((snapshot_id, n.id, n.type.value, n.name, n.path, n.model_dump_json()))
+        self.conn.executemany("INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?)", rows)
         self.conn.commit()
 
     def add_edges(self, snapshot_id: str, edges: Iterable[Edge]) -> None:

@@ -77,6 +77,23 @@ def _path_pattern(node: ast.AST) -> str | None:
     return None
 
 
+APP_FACTORIES = {"FastAPI", "Flask", "APIRouter", "Blueprint", "Router", "getLogger", "Logger", "TypeVar", "Celery", "Typer", "Console"}
+
+
+def _type_names(annotation: ast.AST) -> list[list[str]]:
+    """Dotted class names inside an annotation (`list[OrderCreate | None]` -> [['OrderCreate']])."""
+    out: list[list[str]] = []
+    for n in ast.walk(annotation):
+        if isinstance(n, ast.Name | ast.Attribute) and (p := _dotted(n)) and p[0] not in BUILTINS and p[-1][:1].isupper():
+            out.append(p)
+    # ast.walk yields nested attribute parts too; keep the longest unique chains
+    uniq: list[list[str]] = []
+    for p in sorted(out, key=len, reverse=True):
+        if not any(q[: len(p)] == p for q in uniq):
+            uniq.append(p)
+    return uniq
+
+
 class _Visitor(ast.NodeVisitor):
     def __init__(self, fa: FileAnalysis, mod: str, rel: str):
         self.fa, self.mod, self.rel = fa, mod, rel
@@ -87,6 +104,7 @@ class _Visitor(ast.NodeVisitor):
         self.fixtures: set[str] = set()
         self._local_origins: dict[str, list[str]] = {}
         self.module_origins: dict[str, list[str]] = {}
+        self.module_vars: dict[str, str] = {}
         self.module_id = f"module:{mod}"
         self.is_test_file = _is_test_path(rel)
 
@@ -120,15 +138,29 @@ class _Visitor(ast.NodeVisitor):
         for stmt in node.body:
             if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 self.local_defs[stmt.name] = self._sym_id(stmt.name)
-            elif isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call) and len(stmt.targets) == 1 \
-                    and isinstance(stmt.targets[0], ast.Name) and (parts := _dotted(stmt.value.func)):
-                self.module_origins[stmt.targets[0].id] = parts[:-1] + [parts[-1] + "()"]
-            elif isinstance(stmt, ast.Assign | ast.AnnAssign) and isinstance(getattr(stmt, "value", None), ast.Dict) \
-                    and ("flag" in self.mod.lower() or any("flag" in (getattr(t, "id", "") or "").lower() for t in getattr(stmt, "targets", [getattr(stmt, "target", None)]) if t)):
-                for k in stmt.value.keys:
+                continue
+            targets = [t for t in getattr(stmt, "targets", [getattr(stmt, "target", None)]) if isinstance(t, ast.Name)] \
+                if isinstance(stmt, ast.Assign | ast.AnnAssign) else []
+            value = getattr(stmt, "value", None)
+            if isinstance(stmt, ast.Assign) and isinstance(value, ast.Call) and len(targets) == 1 and (parts := _dotted(value.func)):
+                self.module_origins[targets[0].id] = parts[:-1] + [parts[-1] + "()"]
+            # module-level variables are symbols too: a changed constant/cache/config object impacts every reader
+            for t in targets:
+                if t.id in self.router_prefix or t.id.startswith("__") or (isinstance(value, ast.Call) and (p := _dotted(value.func)) and p[-1] in APP_FACTORIES):
+                    continue
+                vid = self._sym_id(t.id)
+                self.module_vars[t.id] = vid
+                self._add_node(Node(id=vid, type=NodeType.SYMBOL, name=t.id, path=self.rel, span=(stmt.lineno, stmt.end_lineno or stmt.lineno), lang="python", tier=1,
+                                    attrs={"kind": "variable", "module": self.mod, "value_type": type(value).__name__ if value is not None else None,
+                                           "mentions": sorted({n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(stmt) if isinstance(n, ast.Attribute)})[:30]}))
+                self._add_edge(self.module_id, vid, EdgeType.CONTAINS)
+            if isinstance(value, ast.Dict) and ("flag" in self.mod.lower() or any("flag" in t.id.lower() for t in targets)):
+                for k in value.keys:
                     if (name := _const_str(k)) and re.match(r"^[a-z][a-z0-9_.-]*$", name):
                         self._add_node(Node(id=f"flag:{name}", type=NodeType.FLAG, name=name, attrs={"defined_in": self.mod}))
                         self._add_edge(self.module_id, f"flag:{name}", EdgeType.DEFINES, 0.8)
+                        for t in targets:
+                            self._add_edge(self.module_vars[t.id], f"flag:{name}", EdgeType.DEFINES, 0.9)
         self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
@@ -313,12 +345,24 @@ class _Visitor(ast.NodeVisitor):
                 for t in writes:
                     self._add_node(Node(id=f"table:{t}", type=NodeType.TABLE, name=t))
                     self._add_edge(owner, f"table:{t}", EdgeType.WRITES, 0.8, tenant_filter=mentions_tenant(s))
-        # calls
+        # calls, module-variable reads, parameter types
+        local_names = {a.arg for a in getattr(getattr(node, "args", None), "args", [])} | {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        seen_vars: set[str] = set()
         for n in ast.walk(node):
             if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and n is not node:
                 continue  # nested defs are visited separately through generic_visit
             if isinstance(n, ast.Call):
                 self._call(n, owner)
+            elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in self.module_vars and n.id not in local_names and n.id not in seen_vars:
+                seen_vars.add(n.id)
+                self._add_edge(owner, self.module_vars[n.id], EdgeType.CALLS, 0.9, variable_ref=True)
+        args = getattr(node, "args", None)
+        if args is not None:
+            for a in [*args.args, *args.kwonlyargs, *args.posonlyargs]:
+                if a.annotation is not None:
+                    for t in _type_names(a.annotation):
+                        if t[0] in self.local_defs or t[0] in self.fa.imports:
+                            self.fa.refs.append(Ref(src=owner, parts=t, kind="type", line=getattr(a, "lineno", 0)))
         # nested definitions
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):

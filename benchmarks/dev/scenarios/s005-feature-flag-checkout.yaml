@@ -1,23 +1,36 @@
 id: s005-feature-flag-checkout
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: New checkout behind feature flag
+description: New checkout flag default flipped on and a new flag added
 change:
   kind: pr
-  path: fixtures/s005-feature-flag-checkout.patch
+  edits:
+  - path: app/flags.py
+    find: 'DEFAULTS: dict[str, bool] = {"new_checkout": False, "invoice_pagination": True}'
+    replace: 'DEFAULTS: dict[str, bool] = {"new_checkout": True, "invoice_pagination": True, "instant_invoice": False}'
+  - path: app/checkout.py
+    find: '    if is_enabled("new_checkout", ctx.tenant_id):'
+    replace: '    if is_enabled("new_checkout", ctx.tenant_id) and not is_enabled("instant_invoice", ctx.tenant_id):'
 golden:
   impact_nodes:
   - flag:new_checkout
+  - flag:instant_invoice
   - endpoint:POST /checkout
   critical_impact_nodes:
   - endpoint:POST /checkout
   applicability:
     feature_flag_states: MANDATORY
+    feature_interaction: MANDATORY
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
   mandatory_capabilities:
   - feature_flag_states
   - feature_interaction
-  - dark_launch
+  - regression
   seeded_defects:
   - flag-off-path-regressed
+  complete_impact: true
 safety_critical: false

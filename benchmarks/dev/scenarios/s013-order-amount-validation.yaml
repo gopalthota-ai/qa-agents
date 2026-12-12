@@ -1,0 +1,36 @@
+id: s013-order-amount-validation
+workflow: change
+fixture: examples/ref-app-py
+description: Order amount upper bound added (boundary change)
+change:
+  kind: pr
+  edits:
+  - path: app/models.py
+    find: '    amount_cents: int = Field(gt=0)'
+    replace: '    amount_cents: int = Field(gt=0, le=10_000_000)'
+golden:
+  impact_nodes:
+  - endpoint:POST /orders
+  - endpoint:POST /checkout
+  critical_impact_nodes:
+  - endpoint:POST /orders
+  applicability:
+    boundary:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    negative:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  - unit
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

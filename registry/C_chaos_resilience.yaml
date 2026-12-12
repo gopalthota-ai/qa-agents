@@ -12,7 +12,7 @@ capabilities:
   - {id: dependency_failure, name: Dependency failure testing, description: "External and internal service unavailability.", priority_default: P0, applicability_signals: [{node_types: [Dependency]}]}
   - {id: resource_exhaustion, name: Resource exhaustion, description: "CPU, memory, disk and connection pool limits.", priority_default: P1}
   - {id: cascading_failure, name: Cascading failure testing, description: "Failure propagation across dependencies.", priority_default: P1}
-  - {id: retry_timeout, name: Retry and timeout testing, description: "Retry storms, backoff and timeout handling.", priority_default: P0}
+  - {id: retry_timeout, name: Retry and timeout testing, description: "Retry storms, backoff and timeout handling.", priority_default: P0, applicability_signals: [{node_types: [Job, Queue, Dependency]}, {change_kinds: [background_job]}]}
   - {id: circuit_breaker, name: Circuit breaker testing, description: "Isolation and recovery behaviour.", priority_default: P1}
   - {id: graceful_degradation, name: Graceful degradation, description: "Reduced functionality without total failure.", priority_default: P1}
   - {id: split_brain, name: Split-brain testing, description: "Conflicting distributed leaders.", priority_default: P2}

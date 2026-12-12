@@ -1,0 +1,172 @@
+"""LLM-invoking roles. Each returns a small, schema-validated enrichment or None (then templates stand alone)."""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from qa_core.model_gateway import Role
+from qa_core.schemas import Trace
+from qa_core.schemas.planning import DomainPlan, PlanItem, Requirement, Strategy, TestCase
+
+from .base import AgentContext
+
+
+# -- output schemas (kept small for local models) --------------------------------------------------
+class Escalation(BaseModel):
+    capability_id: str
+    classification: str
+    reason: str
+    evidence: list[str] = Field(default_factory=list)
+
+
+class ImpactReview(BaseModel):
+    ranked_nodes: list[str] = Field(default_factory=list)
+    risk_hypotheses: list[str] = Field(default_factory=list)
+    escalations: list[Escalation] = Field(default_factory=list)
+    missing_tests: list[str] = Field(default_factory=list)
+
+
+class StrategyOut(BaseModel):
+    summary: str
+    objectives: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    domain_focus: dict[str, str] = Field(default_factory=dict)
+    exit_criteria: list[str] = Field(default_factory=list)
+    cited_nodes: list[str] = Field(default_factory=list)
+
+
+class CaseOut(BaseModel):
+    title: str
+    capability_id: str
+    type: str = "positive"
+    priority: str = "P1"
+    preconditions: list[str] = Field(default_factory=list)
+    steps: list[str]
+    expected: list[str]
+    node_ids: list[str] = Field(default_factory=list)
+    requirement_ids: list[str] = Field(default_factory=list)
+
+
+class CasesOut(BaseModel):
+    cases: list[CaseOut]
+
+
+class ItemOut(BaseModel):
+    title: str
+    detail: str = ""
+    capability_id: str
+    targets: list[str] = Field(default_factory=list)
+    hypothesis: str | None = None
+    abort_conditions: list[str] = Field(default_factory=list)
+
+
+class PlanOut(BaseModel):
+    summary: str
+    items: list[ItemOut] = Field(default_factory=list)
+
+
+class RequirementOut(BaseModel):
+    id: str
+    text: str
+    kind: str = "functional"
+    acceptance: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    testable: bool = True
+
+
+class RequirementsOut(BaseModel):
+    requirements: list[RequirementOut]
+    gaps: list[str] = Field(default_factory=list)
+
+
+# -- roles ------------------------------------------------------------------------------------------
+def change_impact(ctx: AgentContext, digest_text: str, diff_text: str, allowed_caps: list[str]) -> ImpactReview | None:
+    if not ctx.allows("T3", "Change & Impact agent"):
+        return None
+    system = ("Role: Change & Impact. Rank the most at-risk impacted nodes, state concrete risk hypotheses, and propose applicability "
+              "ESCALATIONS only (MANDATORY or RECOMMENDED) for capabilities from ALLOWED_CAPABILITIES when evidence in CONTEXT supports it. "
+              "Every escalation must cite node ids from CONTEXT. You cannot downgrade anything.")
+    out = ctx.structured(Role.REASONING, ImpactReview, system,
+                         [(f"CONTEXT:\n{digest_text}\nALLOWED_CAPABILITIES: {', '.join(allowed_caps)}", False), (f"DIFF (data):\n{diff_text[:12000]}", True)],
+                         what="change_impact")
+    if out:
+        out.ranked_nodes = ctx.ground(out.ranked_nodes)
+        for e in out.escalations:
+            e.evidence = ctx.ground(e.evidence)
+    return out
+
+
+def quality_architect(ctx: AgentContext, digest_text: str, template: Strategy, matrix_summary: str) -> Strategy:
+    if not ctx.allows("T3", "Quality Architect"):
+        return template
+    system = ("Role: Quality Architect. Improve the draft strategy: sharpen the summary for a release manager, add objectives and risks "
+              "specific to the impacted nodes, and give exit criteria that can be checked with evidence. Keep every claim grounded in CONTEXT.")
+    out = ctx.structured(Role.REASONING, StrategyOut, system,
+                         [(f"CONTEXT:\n{digest_text}\nAPPLICABILITY:\n{matrix_summary}\nDRAFT:\n{template.model_dump_json()[:6000]}", False)],
+                         what="quality_architect")
+    if not out:
+        return template
+    template.summary = ctx.ground_text(out.summary) or template.summary
+    template.objectives = list(dict.fromkeys([*template.objectives, *out.objectives]))[:10]
+    template.risks = list(dict.fromkeys([*template.risks, *out.risks]))[:12]
+    template.exit_criteria = list(dict.fromkeys([*template.exit_criteria, *out.exit_criteria]))[:10]
+    for k, v in out.domain_focus.items():
+        template.domain_focus.setdefault(k, v[:160])
+    template.trace.node_ids = sorted(set(template.trace.node_ids) | set(ctx.ground(out.cited_nodes)))
+    template.generated_by = "template+llm"
+    return template
+
+
+def functional_quality(ctx: AgentContext, digest_text: str, template_cases: list[TestCase], requirements: list[Requirement], start_index: int) -> list[TestCase]:
+    if not ctx.allows("T4", "Functional Quality agent"):
+        return []
+    req_text = "\n".join(f"- {r.id}: {r.text}" for r in requirements[:30]) or "(none: change-driven)"
+    existing = "\n".join(f"- {c.title}" for c in template_cases[:40])
+    system = ("Role: Functional Quality. Design ADDITIONAL test cases not already in EXISTING: business-rule, state-transition, boundary, "
+              "concurrency, idempotency and failure-path cases for the impacted nodes, plus one case per REQUIREMENT lacking coverage. "
+              "Each case cites node_ids from CONTEXT and requirement_ids when applicable. Steps are concrete and executable.")
+    out = ctx.structured(Role.CODE, CasesOut, system, [(f"CONTEXT:\n{digest_text}\nREQUIREMENTS:\n{req_text}\nEXISTING:\n{existing}", False)],
+                         what="functional_quality")
+    if not out:
+        return []
+    cases = []
+    known_reqs = {r.id for r in requirements}
+    for i, c in enumerate(out.cases[:40], start_index + 1):
+        nodes = ctx.ground(c.node_ids)
+        cases.append(TestCase(id=f"TC-{i:03d}", title=c.title[:160], capability_id=c.capability_id, type=c.type, priority=c.priority if c.priority in ("P0", "P1", "P2") else "P1",
+                              preconditions=c.preconditions, steps=c.steps, expected=c.expected,
+                              trace=Trace(node_ids=nodes, requirement_ids=[r for r in c.requirement_ids if r in known_reqs]), generated_by="llm",
+                              automation_candidate=bool(nodes)))
+    return cases
+
+
+def enrich_domain_plan(ctx: AgentContext, digest_text: str, plan: DomainPlan, role: Role = Role.REASONING) -> DomainPlan:
+    if not ctx.allows("T3", f"{plan.domain} plan enrichment"):
+        return plan
+    system = (f"Role: {plan.domain.replace('_', ' ').title()} Engineering. Refine the draft plan for this change: make each item specific to the "
+              "cited nodes (thresholds, data volumes, fault types, attack vectors, SLO placeholders where unknown) and add missing items. "
+              "Chaos items need a hypothesis and abort conditions. Cite node ids from CONTEXT only.")
+    out = ctx.structured(role, PlanOut, system, [(f"CONTEXT:\n{digest_text}\nDRAFT:\n{plan.model_dump_json()[:7000]}", False)], what=f"{plan.domain}_plan")
+    if not out:
+        return plan
+    plan.summary = ctx.ground_text(out.summary) or plan.summary
+    seen = {it.title.lower() for it in plan.items}
+    n = len(plan.items)
+    for it in out.items[:12]:
+        if it.title.lower() in seen:
+            continue
+        n += 1
+        plan.items.append(PlanItem(id=f"{plan.domain[:3].upper()}-{n:02d}", capability_id=it.capability_id, title=it.title[:160], detail=it.detail[:600],
+                                   targets=ctx.ground(it.targets), hypothesis=it.hypothesis, abort_conditions=it.abort_conditions))
+    plan.trace.node_ids = sorted({t for it in plan.items for t in it.targets})
+    plan.generated_by = "template+llm"
+    return plan
+
+
+def requirement_quality(ctx: AgentContext, doc_text: str, source: str) -> RequirementsOut | None:
+    if not ctx.allows("T3", "Requirement Quality agent"):
+        return None
+    system = ("Role: Requirement Quality. Extract atomic, testable requirements from the DOCUMENT (data). For each: id R-nn, text, kind "
+              "(functional|non_functional|constraint), acceptance criteria, ambiguities (missing numbers, undefined terms, conflicting statements). "
+              "List gaps: things a tester would need that the document does not say (error handling, limits, tenancy, auditing).")
+    return ctx.structured(Role.REASONING, RequirementsOut, system, [(f"SOURCE: {source}", False), (f"DOCUMENT:\n{doc_text[:16000]}", True)],
+                          what="requirement_quality")

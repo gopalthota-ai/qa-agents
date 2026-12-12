@@ -1,0 +1,29 @@
+id: s021-test-only
+workflow: change
+fixture: examples/ref-app-py
+description: Only a test file changes
+change:
+  kind: pr
+  edits:
+  - path: tests/test_auth.py
+    find: assert hash_password("x") == hash_password("x")
+    replace: "assert hash_password(\"x\") == hash_password(\"x\")\n    assert hash_password(\"x\") != hash_password(\"y\")"
+golden:
+  impact_nodes:
+  - test:tests/test_auth.py::test_hash_password_is_deterministic
+  critical_impact_nodes: []
+  applicability:
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

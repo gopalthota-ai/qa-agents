@@ -1,0 +1,285 @@
+"""Planning-phase contracts (plan Phase 2): change sets, risk, cohorts, requirements, test design, regression
+decisions, audit verdicts and the quality package that bundles them."""
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any
+
+from pydantic import Field
+
+from .applicability import ApplicabilityMatrix
+from .common import QAModel, Trace, new_id, now
+from .policy import GateResult
+
+
+class ChangedFile(QAModel):
+    path: str
+    status: str  # added | modified | deleted | renamed
+    additions: int = 0
+    deletions: int = 0
+    lang: str | None = None
+    tier: int | None = None
+    hunks: list[tuple[int, int]] = Field(default_factory=list)  # (start, end) line ranges in the head file
+    text_changed: list[str] = Field(default_factory=list)       # added/removed line text (bounded), for name-level attribution
+
+
+class ChangedSymbol(QAModel):
+    node_id: str
+    node_type: str
+    name: str
+    path: str
+    kind: str  # added | modified | deleted
+    lines_changed: int = 0
+
+
+class DependencyChange(QAModel):
+    manifest: str
+    name: str
+    old: str | None = None
+    new: str | None = None
+    kind: str  # added | removed | bumped
+    major: bool = False
+
+
+class ContractChange(QAModel):
+    endpoint_id: str
+    kind: str  # added | removed | response_model_changed | fields_changed | auth_changed
+    detail: str = ""
+    consumers: list[str] = Field(default_factory=list)
+
+
+class ChangeSet(QAModel):
+    id: str = Field(default_factory=lambda: new_id("chg"))
+    product_id: str
+    source: str  # range | pr | worktree | feature | patch
+    title: str = ""
+    description: str = ""
+    base_sha: str | None = None
+    head_sha: str | None = None
+    base_snapshot_id: str | None = None
+    head_snapshot_id: str
+    files: list[ChangedFile] = Field(default_factory=list)
+    symbols: list[ChangedSymbol] = Field(default_factory=list)
+    change_kinds: list[str] = Field(default_factory=list)
+    dependency_changes: list[DependencyChange] = Field(default_factory=list)
+    contract_changes: list[ContractChange] = Field(default_factory=list)
+    flags_added: list[str] = Field(default_factory=list)
+    flags_removed: list[str] = Field(default_factory=list)
+    tables_touched: list[str] = Field(default_factory=list)
+    migrations: list[str] = Field(default_factory=list)
+    seeds: list[str] = Field(default_factory=list)   # node ids that drive impact analysis
+    target_versions: list[str] = Field(default_factory=list)  # patch workflow: release families
+    stats: dict[str, int] = Field(default_factory=dict)
+
+
+class RiskFactor(QAModel):
+    name: str
+    weight: float
+    value: float
+    evidence: list[str] = Field(default_factory=list)
+
+
+class RiskAssessment(QAModel):
+    score: float = Field(ge=0, le=1)
+    level: str  # LOW | MEDIUM | HIGH | CRITICAL
+    factors: list[RiskFactor]
+    reasons: list[str] = Field(default_factory=list)
+    blast_radius: dict[str, int] = Field(default_factory=dict)
+
+
+class CustomerCohort(QAModel):
+    id: str
+    name: str = ""
+    user_scale: str = "medium"        # small | medium | large | xl
+    data_scale: str = "medium"
+    transaction_scale: str = "medium"
+    customization: list[str] = Field(default_factory=list)
+    integrations: list[str] = Field(default_factory=list)
+    flags: dict[str, bool] = Field(default_factory=dict)
+    modules: list[str] = Field(default_factory=list)   # product modules/paths this cohort uses
+    deployment: str = "shared"        # shared | dedicated
+    region: str = "us"
+    version: str = "current"
+    security: list[str] = Field(default_factory=list)  # sso | mfa | custom_roles | ip_allowlist
+    operational: dict[str, Any] = Field(default_factory=dict)
+    compliance: list[str] = Field(default_factory=list)
+    criticality: str = "medium"       # low | medium | high | critical
+    share_of_customers: float = 0.0
+    source: str = "provided"          # provided | telemetry | assumed
+
+
+class CohortImpact(QAModel):
+    cohort_id: str
+    risk: float
+    why: list[str] = Field(default_factory=list)
+    representative_configs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CohortAnalysis(QAModel):
+    cohorts_total: int
+    affected: list[CohortImpact]
+    matrix: list[dict[str, Any]] = Field(default_factory=list)
+    dimensions_used: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    rollout_order: list[str] = Field(default_factory=list)
+
+
+class Requirement(QAModel):
+    id: str
+    text: str
+    source: str = ""
+    kind: str = "functional"  # functional | non_functional | constraint
+    acceptance: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    testable: bool = True
+    mapped_nodes: list[str] = Field(default_factory=list)
+
+
+class TestCase(QAModel):
+    id: str
+    title: str
+    capability_id: str
+    type: str = "positive"  # positive | negative | boundary | authz | tenant_isolation | contract | flag_state | migration | ...
+    priority: str = "P1"
+    preconditions: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    expected: list[str] = Field(default_factory=list)
+    data: dict[str, Any] = Field(default_factory=dict)
+    trace: Trace = Field(default_factory=Trace)
+    automation_candidate: bool = True
+    automation_target: str | None = None  # pytest | playwright | vitest | k6 | manual
+    cohorts: list[str] = Field(default_factory=list)
+    generated_by: str = "template"  # template | llm
+
+
+class Strategy(QAModel):
+    summary: str
+    objectives: list[str] = Field(default_factory=list)
+    in_scope: list[str] = Field(default_factory=list)
+    out_of_scope: list[str] = Field(default_factory=list)
+    domain_focus: dict[str, str] = Field(default_factory=dict)
+    entry_criteria: list[str] = Field(default_factory=list)
+    exit_criteria: list[str] = Field(default_factory=list)
+    environments: list[str] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    trace: Trace = Field(default_factory=Trace)
+    generated_by: str = "template"
+
+
+class PlanItem(QAModel):
+    id: str
+    capability_id: str
+    title: str
+    detail: str = ""
+    targets: list[str] = Field(default_factory=list)   # node ids
+    tool: str | None = None
+    safety_class: str = "benign"
+    prerequisites: list[str] = Field(default_factory=list)
+    hypothesis: str | None = None     # chaos
+    abort_conditions: list[str] = Field(default_factory=list)
+    workload: dict[str, Any] | None = None  # perf
+    cohorts: list[str] = Field(default_factory=list)
+
+
+class DomainPlan(QAModel):
+    domain: str
+    summary: str = ""
+    capability_ids: list[str] = Field(default_factory=list)
+    items: list[PlanItem] = Field(default_factory=list)
+    prerequisites: list[str] = Field(default_factory=list)
+    maturity: str = "plan"
+    trace: Trace = Field(default_factory=Trace)
+    generated_by: str = "template"
+
+
+class RegressionDecisionType(StrEnum):
+    KEEP = "KEEP"
+    RUN = "RUN"
+    UPDATE = "UPDATE"
+    ADD = "ADD"
+    REVIEW = "REVIEW"
+    QUARANTINE = "QUARANTINE"
+    DEPRECATE = "DEPRECATE"
+    EXPAND = "EXPAND"
+    REBASELINE = "REBASELINE"
+
+
+class RegressionDecision(QAModel):
+    test_id: str
+    decision: RegressionDecisionType
+    reasons: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
+    risk: float = 0.0
+    versions: list[str] = Field(default_factory=list)
+    cohorts: list[str] = Field(default_factory=list)
+    requires_approval: bool = False
+    owner: str | None = None
+    expires_at: str | None = None
+
+
+class RegressionPlan(QAModel):
+    decisions: list[RegressionDecision]
+    selected: list[str]
+    baseline: list[str] = Field(default_factory=list)
+    impacted: list[str] = Field(default_factory=list)
+    history: list[str] = Field(default_factory=list)
+    sampled: list[str] = Field(default_factory=list)
+    expanded: list[str] = Field(default_factory=list)
+    excluded_count: int = 0
+    sample_rate: float = 0.05
+    total_tests: int = 0
+
+
+class AuditFinding(QAModel):
+    severity: str  # info | minor | major | blocker
+    artifact: str
+    message: str
+    node_ids: list[str] = Field(default_factory=list)
+
+
+class AuditVerdict(QAModel):
+    invoked: bool
+    verdict: str = "NOT_RUN"  # PASS | REVISE | REJECT | NOT_RUN
+    reason: str = ""
+    findings: list[AuditFinding] = Field(default_factory=list)
+    grounding_rate: float = 1.0
+    injection_suspected: bool = False
+    llm_reviewed: bool = False
+
+
+class Budget(QAModel):
+    profile: str
+    token_budget: int
+    tokens_used: int = 0
+    calls: int = 0
+    cached_calls: int = 0
+    wallclock_s: float = 0.0
+    wallclock_budget_s: int = 0
+    exceeded: bool = False
+    skipped: list[str] = Field(default_factory=list)
+
+
+class QualityPackage(QAModel):
+    run_id: str = Field(default_factory=lambda: new_id("run"))
+    product_id: str
+    workflow: str  # change | feature | patch
+    profile: str
+    generated_at: str = Field(default_factory=lambda: now().isoformat())
+    changeset: ChangeSet
+    impact_summary: dict[str, Any] = Field(default_factory=dict)
+    risk: RiskAssessment
+    cohorts: CohortAnalysis
+    applicability: ApplicabilityMatrix
+    strategy: Strategy
+    requirements: list[Requirement] = Field(default_factory=list)
+    test_cases: list[TestCase] = Field(default_factory=list)
+    coverage_matrix: dict[str, Any] = Field(default_factory=dict)
+    domain_plans: list[DomainPlan] = Field(default_factory=list)
+    regression: RegressionPlan
+    gate_preview: list[GateResult] = Field(default_factory=list)
+    audit: AuditVerdict
+    blind_spots: list[dict[str, Any]] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    budget: Budget
+    confidence: dict[str, Any] = Field(default_factory=dict)

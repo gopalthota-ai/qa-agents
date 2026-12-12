@@ -1,0 +1,139 @@
+"""Quality package rendering: 25 numbered sections (00-24) in Markdown plus the JSON model."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from qa_core.schemas import Classification
+from qa_core.schemas.planning import QualityPackage
+
+SECTIONS = ["00 Summary", "01 Change", "02 Impact", "03 Risk", "04 Customer cohorts", "05 Applicability matrix", "06 Strategy", "07 Functional test design",
+            "08 Coverage matrix", "09 Regression decisions", "10 Automation plan", "11 Performance plan", "12 Chaos & resilience plan", "13 Security & privacy plan",
+            "14 Data plan", "15 UX & compatibility plan", "16 AI quality plan", "17 Patch & release plan", "18 Production verification", "19 Gate preview",
+            "20 Auditor report", "21 Blind spots & assumptions", "22 Budget", "23 Cohort configuration matrix", "24 Appendix: traces"]
+
+DOMAIN_SECTION = {"performance": 11, "chaos_resilience": 12, "security_privacy": 13, "data": 14, "ux_compatibility": 15, "ai_agentic": 16,
+                  "release_upgrade_patch": 17, "production_operations": 18}
+
+
+def _h(i: int) -> str:
+    return f"## {SECTIONS[i]}"
+
+
+def render_package(p: QualityPackage, pr_mode: bool = False) -> str:
+    cs, r, m = p.changeset, p.risk, p.applicability
+    out: list[str] = []
+    cls_counts = {c.value: sum(1 for d in m.decisions if d.classification == c) for c in Classification}
+    out += [f"# Quality package — {cs.title or cs.id}", "",
+            f"`{p.workflow}` workflow · profile `{p.profile}` · product `{p.product_id}` · run `{p.run_id}` · {p.generated_at[:19]}Z", "",
+            _h(0), "", f"**Risk {r.level}** (score {r.score}). {p.strategy.summary}", "",
+            (f"- Applicability: {cls_counts['MANDATORY']} mandatory, {cls_counts['RECOMMENDED']} recommended, {cls_counts['CONDITIONAL']} conditional, "
+             f"{cls_counts['NOT_APPLICABLE']} not applicable, {cls_counts['UNKNOWN']} unknown"),
+            (f"- Test design: {len(p.test_cases)} cases ({sum(1 for c in p.test_cases if c.generated_by != 'template')} model-authored); "
+             f"regression: run {len(p.regression.selected)} of {p.regression.total_tests} existing tests, {sum(1 for d in p.regression.decisions if d.decision.value == 'ADD')} tests to add"),
+            f"- Gates: {', '.join(f'{g.gate_id}={g.state.value}' for g in p.gate_preview)}",
+            (f"- Auditor: {p.audit.verdict} (grounding {p.audit.grounding_rate}); blind spots: {len(p.blind_spots)}; confidence: resolution {p.confidence.get('dependency_resolution')}, "
+             f"test mapping {p.confidence.get('test_mapping')}"), ""]
+    out += [_h(1), "", f"Source `{cs.source}` {cs.base_sha[:12] if cs.base_sha else ''} → {cs.head_sha[:12] if cs.head_sha else ''}; kinds: {', '.join(cs.change_kinds)}", "",
+            "| file | status | +/- | tier |", "|---|---|---|---|", *[f"| `{f.path}` | {f.status} | +{f.additions}/-{f.deletions} | {f.tier or '-'} |" for f in cs.files[:40]], "",
+            "Changed symbols: " + ", ".join(f"`{s.node_id}` ({s.kind})" for s in cs.symbols[:40]), ""]
+    if cs.contract_changes:
+        out += ["Contract changes:", *[f"- `{c.endpoint_id}`: {c.kind} {c.detail} (consumers: {', '.join(c.consumers) or 'none known'})" for c in cs.contract_changes], ""]
+    if cs.dependency_changes:
+        out += ["Dependency changes:", *[f"- {d.name}: {d.kind} {d.old or ''} → {d.new or ''}{' **major**' if d.major else ''}" for d in cs.dependency_changes], ""]
+    im = p.impact_summary
+    out += [_h(2), "", (f"{im.get('symbols', 0)} symbols, {len(im.get('endpoints', []))} endpoints, {len(im.get('tables', []))} tables, {len(im.get('tests', []))} tests"
+                        f"{' (truncated)' if im.get('truncated') else ''}."), "",
+            "- Endpoints: " + ", ".join(f"`{e}`" for e in im.get("endpoints", [])), "- Tables: " + ", ".join(f"`{t}`" for t in im.get("tables", [])),
+            "- Boundaries: " + ", ".join(im.get("boundaries", [])) + "; flags: " + ", ".join(im.get("flags", [])),
+            "- Existing tests reaching the change: " + ", ".join(f"`{t}`" for t in im.get("tests", [])[:30]), ""]
+    if im.get("ranked_by_ai"):
+        out += ["Model-ranked hot spots: " + ", ".join(f"`{n}`" for n in im["ranked_by_ai"][:10]), ""]
+    out += [_h(3), "", f"**{r.level}** score {r.score}. Blast radius: {r.blast_radius}", "", "| factor | weight | value | evidence |", "|---|---|---|---|",
+            *[f"| {f.name} | {f.weight} | {f.value} | {', '.join(f.evidence[:3])} |" for f in r.factors], "", *[f"- {x}" for x in r.reasons], ""]
+    co = p.cohorts
+    out += [_h(4), "", f"{len(co.affected)} of {co.cohorts_total} cohorts affected. Rollout order (least risk first): {', '.join(co.rollout_order)}", "",
+            "| cohort | risk | why |", "|---|---|---|", *[f"| {a.cohort_id} | {a.risk} | {'; '.join(a.why)} |" for a in co.affected], ""]
+    if co.assumptions:
+        out += [*[f"- assumption: {a}" for a in co.assumptions], ""]
+    out += [_h(5), "", "| capability | decision | source | justification | evidence / what would resolve |", "|---|---|---|---|---|"]
+    order = {Classification.MANDATORY: 0, Classification.RECOMMENDED: 1, Classification.CONDITIONAL: 2, Classification.UNKNOWN: 3, Classification.NOT_APPLICABLE: 4}
+    for d in sorted(m.decisions, key=lambda d: (order[d.classification], d.capability_id)):
+        if pr_mode and d.classification == Classification.NOT_APPLICABLE:
+            continue
+        ev = ", ".join(f"`{n}`" for n in d.evidence.node_ids[:3]) or d.evidence.notes[:80]
+        if d.classification == Classification.UNKNOWN:
+            ev = "; ".join(d.what_would_resolve)[:140] or ev
+        flag = " ⚠ review" if d.escalate_for_review else ""
+        out.append(f"| {d.capability_id} | **{d.classification.value}**{flag} | {d.source.value} | {d.risk_justification[:110]} | {ev} |")
+    if pr_mode:
+        out.append(f"| … | NOT_APPLICABLE | rule | {cls_counts['NOT_APPLICABLE']} capabilities verified not applicable | see full package |")
+    out.append("")
+    s = p.strategy
+    out += [_h(6), "", s.summary, "", "Objectives:", *[f"- {o}" for o in s.objectives], "", "Exit criteria:", *[f"- {e}" for e in s.exit_criteria], "",
+            "Environments: " + "; ".join(s.environments), "", "Risks:", *[f"- {x}" for x in s.risks], ""]
+    out += [_h(7), "", f"{len(p.test_cases)} cases.", "", "| id | title | capability | type | prio | trace | by |", "|---|---|---|---|---|---|---|",
+            *[f"| {c.id} | {c.title} | {c.capability_id} | {c.type} | {c.priority} | {', '.join(f'`{n}`' for n in c.trace.node_ids[:2])} | {c.generated_by} |" for c in p.test_cases], ""]
+    if not pr_mode:
+        for c in p.test_cases:
+            out += [f"### {c.id} {c.title}", "", *([f"Preconditions: {'; '.join(c.preconditions)}"] if c.preconditions else []), "Steps:",
+                    *[f"{i}. {st}" for i, st in enumerate(c.steps, 1)], "", "Expected:", *[f"- {e}" for e in c.expected], ""]
+    cov = p.coverage_matrix
+    out += [_h(8), "", "By capability: " + ", ".join(f"{k} ({len(v)})" for k, v in sorted(cov.get("by_capability", {}).items())), "",
+            "| endpoint | cases |", "|---|---|", *[f"| `{k}` | {', '.join(v) or '**none**'} |" for k, v in cov.get("by_endpoint", {}).items()], ""]
+    if cov.get("by_requirement"):
+        out += ["| requirement | cases |", "|---|---|", *[f"| {k} | {', '.join(v) or '**none**'} |" for k, v in cov["by_requirement"].items()], ""]
+    rg = p.regression
+    out += [_h(9), "", (f"Select {len(rg.selected)} of {rg.total_tests}: baseline {len(rg.baseline)}, impacted {len(rg.impacted)}, history {len(rg.history)}, "
+                        f"expanded {len(rg.expanded)}, sampled {len(rg.sampled)} ({int(rg.sample_rate * 100)}% of {rg.excluded_count + len(rg.sampled)} excluded)."), "",
+            "| test | decision | reasons |", "|---|---|---|",
+            *[f"| `{d.test_id}` | {d.decision.value}{' (approval)' if d.requires_approval else ''} | {'; '.join(d.reasons)[:140]} |"
+              for d in sorted(rg.decisions, key=lambda d: d.decision.value) if d.decision.value != "KEEP" or not pr_mode], ""]
+    out += [_h(10), "", "Automation bundles are produced in Phase 3 (pytest/Playwright/Vitest plugins). Candidates: " +
+            ", ".join(c.id for c in p.test_cases if c.automation_candidate) + ".", ""]
+    plans = {pl.domain: pl for pl in p.domain_plans}
+    for dom, idx in DOMAIN_SECTION.items():
+        pl = plans.get(dom)
+        out += [_h(idx), ""]
+        if not pl:
+            out += ["No applicable capability in this domain for this change (see 05 for the evidence).", ""]
+            continue
+        out += [pl.summary, "", f"Capabilities: {', '.join(pl.capability_ids)} · maturity: {pl.maturity} · by {pl.generated_by}", ""]
+        for it in pl.items:
+            extra = []
+            if it.tool:
+                extra.append(f"tool {it.tool}")
+            if it.safety_class != "benign":
+                extra.append(f"safety {it.safety_class}")
+            if it.hypothesis:
+                extra.append(f"hypothesis: {it.hypothesis}")
+            if it.abort_conditions:
+                extra.append("abort: " + "; ".join(it.abort_conditions))
+            if it.workload:
+                extra.append(f"workload {it.workload}")
+            out.append(f"- **{it.id}** {it.title} — {it.detail} ({', '.join(f'`{t}`' for t in it.targets[:3])}){' · ' + ' · '.join(extra) if extra else ''}")
+        out.append("")
+    out += [_h(19), "", "| gate | state | reasons |", "|---|---|---|", *[f"| {g.gate_id} | **{g.state.value}** | {'; '.join(g.reasons)[:120]} |" for g in p.gate_preview], ""]
+    a = p.audit
+    out += [_h(20), "", f"Verdict **{a.verdict}** ({a.reason}); grounding {a.grounding_rate}; injection suspected: {a.injection_suspected}; model review: {a.llm_reviewed}", "",
+            *[f"- [{f.severity}] {f.artifact}: {f.message}" for f in a.findings], ""]
+    out += [_h(21), "", *[f"- **{b['kind']}**: {b['detail']}" for b in p.blind_spots], "", *[f"- assumption: {x}" for x in p.assumptions], ""]
+    b = p.budget
+    out += [_h(22), "", (f"profile {b.profile}: {b.calls} model calls ({b.cached_calls} cached), {b.tokens_used}/{b.token_budget} tokens, {b.wallclock_s}s/{b.wallclock_budget_s}s"
+                         f"{' **exceeded**' if b.exceeded else ''}"), "", *[f"- skipped: {x}" for x in b.skipped], ""]
+    out += [_h(23), "", f"Dimensions: {', '.join(co.dimensions_used) or 'none vary'}", ""]
+    if co.matrix:
+        keys = sorted({k for row in co.matrix for k in row})
+        out += ["| " + " | ".join(keys) + " |", "|" + "---|" * len(keys), *["| " + " | ".join(str(row.get(k, "")) for k in keys) + " |" for row in co.matrix], ""]
+    out += [_h(24), "", "Strategy trace: " + ", ".join(f"`{n}`" for n in s.trace.node_ids[:30]), "",
+            "Seeds: " + ", ".join(f"`{x}`" for x in cs.seeds[:40]), ""]
+    return "\n".join(out)
+
+
+def write_package(p: QualityPackage, out_dir: Path) -> tuple[Path, Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md = out_dir / f"{p.run_id}.md"
+    js = out_dir / f"{p.run_id}.json"
+    md.write_text(render_package(p))
+    js.write_text(json.dumps(json.loads(p.model_dump_json()), indent=1))
+    return md, js

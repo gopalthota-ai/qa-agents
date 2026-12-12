@@ -1,0 +1,33 @@
+id: s019-cache-removed
+workflow: change
+fixture: examples/ref-app-py
+description: Session cache removed entirely (performance regression risk)
+change:
+  kind: pr
+  edits:
+  - path: app/auth.py
+    find: "    cached = _session_cache.get(token)\n    if isinstance(cached, Session):\n        return cached\n"
+    replace: ''
+golden:
+  impact_nodes:
+  - symbol:app.auth.load_session
+  - endpoint:POST /orders
+  - endpoint:GET /invoices
+  critical_impact_nodes:
+  - symbol:app.auth.load_session
+  applicability:
+    cache_performance:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    load:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    authentication: MANDATORY
+  mandatory_capabilities:
+  - authentication
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: false

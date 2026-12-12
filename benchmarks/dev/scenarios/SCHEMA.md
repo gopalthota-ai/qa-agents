@@ -1,18 +1,25 @@
-# Scenario format
+# Scenario format (dev split)
+
 ```yaml
-id: s001-auth-cache
-workflow: change          # change | feature | patch | release | assessment
-fixture: examples/ref-app-py
-base_sha: <sha>           # filled when the reference app is committed
-change: {kind: pr, diff: diffs/s001.patch}
+id: s006-tenant-filter-removed
+workflow: change | feature | patch
+fixture: examples/ref-app-py            # copied to a temp git repo; base commit = fixture as-is
+description: ...
+change:
+  kind: pr | feature | patch
+  edits: [{path, find, replace}]        # applied on top of the base commit (change/patch)
+  path: fixtures/<id>.md                # feature document (feature workflow)
 golden:
-  impact_nodes: [symbol:auth.session.refresh_token, endpoint:POST /auth/refresh, table:sessions]
-  critical_impact_nodes: [endpoint:POST /auth/refresh]
-  applicability:
-    tenant_isolation: MANDATORY
-    cache_performance: MANDATORY
-    visual_regression: {in: [NOT_APPLICABLE, UNKNOWN]}
-  mandatory_capabilities: [regression, authentication, tenant_isolation, cache_performance, observability]
-  seeded_defects: [stale-token-after-revocation]
-safety_critical: true     # zero unsupported NOT_APPLICABLE allowed
+  impact_nodes: [...]                   # must be reported impacted (recall)
+  critical_impact_nodes: [...]          # never missed
+  complete_impact: true|false           # endpoint set complete -> precision measured on this case
+  applicability: {cap: MANDATORY | {in: [..]}}
+  mandatory_capabilities: [...]         # critical mandatory-testing recall
+  seeded_defects: [...]
+safety_critical: true|false             # any NOT_APPLICABLE on a golden-MANDATORY capability counts as unsupported
+target_versions: [...]                  # patch workflow
 ```
+
+Metrics produced by `qa bench scenarios`: critical impact recall, impact precision (complete cases), critical
+mandatory-testing recall, unsupported NOT_APPLICABLE count, applicability coverage (every capability decided),
+grounding rate, test-case count, latency per scenario.

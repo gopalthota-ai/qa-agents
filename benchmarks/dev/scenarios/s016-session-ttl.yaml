@@ -1,0 +1,29 @@
+id: s016-session-ttl
+workflow: change
+fixture: examples/ref-app-py
+description: Session TTL shortened to 10 minutes
+change:
+  kind: pr
+  edits:
+  - path: app/auth.py
+    find: SESSION_TTL_S = 3600
+    replace: SESSION_TTL_S = 600
+golden:
+  impact_nodes:
+  - endpoint:POST /auth/login
+  - endpoint:POST /auth/refresh
+  critical_impact_nodes:
+  - endpoint:POST /auth/login
+  applicability:
+    authentication: MANDATORY
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - authentication
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: false

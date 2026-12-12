@@ -1,24 +1,32 @@
 id: s006-tenant-filter-removed
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
 description: Removes tenant_id filter in export query (seeded leak)
 change:
   kind: pr
-  path: fixtures/s006-tenant-filter-removed.patch
+  edits:
+  - path: app/export.py
+    find: FROM invoices WHERE tenant_id = ?", (tenant_id,))
+    replace: FROM invoices", ())
 golden:
   impact_nodes:
-  - symbol:app.export.export_invoices_csv
   - endpoint:GET /export/invoices.csv
   - table:invoices
   critical_impact_nodes:
   - endpoint:GET /export/invoices.csv
   applicability:
     tenant_isolation: MANDATORY
+    multi_tenant_data: MANDATORY
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
   mandatory_capabilities:
   - tenant_isolation
   - multi_tenant_data
-  - privacy
+  - regression
   seeded_defects:
   - cross-tenant-export-leak
+  complete_impact: true
 safety_critical: true

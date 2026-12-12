@@ -1,0 +1,33 @@
+id: s014-role-gate-loosened
+workflow: change
+fixture: examples/ref-app-py
+description: Members may now transition orders (authorization weakening)
+change:
+  kind: pr
+  edits:
+  - path: app/orders.py
+    find: 'ctx: TenantContext = Depends(require_role("admin", "ops"))) -> OrderOut:'
+    replace: 'ctx: TenantContext = Depends(require_role("admin", "ops", "member"))) -> OrderOut:'
+golden:
+  impact_nodes:
+  - endpoint:POST /orders/{order_id}/transition/{status}
+  - test:tests/test_orders.py::test_member_cannot_transition
+  critical_impact_nodes:
+  - endpoint:POST /orders/{order_id}/transition/{status}
+  applicability:
+    authorization: MANDATORY
+    api:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - authorization
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: true

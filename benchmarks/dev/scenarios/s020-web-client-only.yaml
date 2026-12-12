@@ -1,0 +1,37 @@
+id: s020-web-client-only
+workflow: change
+fixture: examples/ref-app-py
+description: Web client adds request timeout handling (TS only)
+change:
+  kind: pr
+  edits:
+  - path: web/src/api.ts
+    find: '  async refresh(): Promise<string> {'
+    replace: "  async refreshWithTimeout(ms: number): Promise<string> {\n    return Promise.race([this.refresh(), new Promise<string>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);\n  }\n\
+      \n  async refresh(): Promise<string> {"
+golden:
+  impact_nodes:
+  - symbol:web/src/api.ts:ApiClient.refreshWithTimeout
+  critical_impact_nodes:
+  - symbol:web/src/api.ts:ApiClient.refreshWithTimeout
+  applicability:
+    unit:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - RECOMMENDED
+      - MANDATORY
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

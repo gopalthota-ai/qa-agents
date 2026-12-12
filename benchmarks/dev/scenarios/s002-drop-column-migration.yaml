@@ -1,26 +1,32 @@
 id: s002-drop-column-migration
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: Migration drops orders.legacy_status
+description: Migration drops orders.legacy_status while transition_order still writes it
 change:
   kind: pr
-  path: fixtures/s002-drop-column-migration.patch
+  edits:
+  - path: migrations/0002_orders_legacy_status.py
+    find: "def upgrade(conn) -> None:\n    conn.execute(\"UPDATE orders SET status = COALESCE(status, legacy_status)\")"
+    replace: "def upgrade(conn) -> None:\n    conn.execute(\"UPDATE orders SET status = COALESCE(status, legacy_status)\")\n    conn.execute(\"ALTER TABLE orders DROP COLUMN legacy_status\")"
 golden:
   impact_nodes:
   - table:orders
-  - symbol:app.orders.transition_order
   - migration:migrations/0002_orders_legacy_status.py
   critical_impact_nodes:
-  - symbol:app.orders.transition_order
+  - table:orders
   applicability:
     data_migration: MANDATORY
     rollback: MANDATORY
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
   mandatory_capabilities:
   - data_migration
   - rollback
-  - backward_compatibility
-  - upgrade
+  - regression
   seeded_defects:
   - write-to-dropped-column
+  complete_impact: false
 safety_critical: true

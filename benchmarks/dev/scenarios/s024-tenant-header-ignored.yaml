@@ -1,0 +1,30 @@
+id: s024-tenant-header-ignored
+workflow: change
+fixture: examples/ref-app-py
+description: X-Tenant-Id mismatch no longer rejected
+change:
+  kind: pr
+  edits:
+  - path: app/tenants.py
+    find: "    if x_tenant_id and x_tenant_id != session.tenant_id:\n        raise HTTPException(403, \"tenant mismatch\")\n"
+    replace: ''
+golden:
+  impact_nodes:
+  - symbol:app.tenants.get_tenant
+  - endpoint:POST /orders
+  - endpoint:GET /invoices
+  - endpoint:POST /checkout
+  critical_impact_nodes:
+  - endpoint:POST /orders
+  - endpoint:GET /invoices
+  applicability:
+    tenant_isolation: MANDATORY
+    authorization: MANDATORY
+  mandatory_capabilities:
+  - tenant_isolation
+  - authorization
+  - regression
+  seeded_defects:
+  - tenant-header-spoof
+  complete_impact: false
+safety_critical: true

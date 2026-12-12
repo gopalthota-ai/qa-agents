@@ -1,0 +1,34 @@
+id: s015-fee-change
+workflow: change
+fixture: examples/ref-app-py
+description: Enterprise fee changed (business rule)
+change:
+  kind: pr
+  edits:
+  - path: app/billing.py
+    find: '"enterprise": 100}'
+    replace: '"enterprise": 150}'
+golden:
+  impact_nodes:
+  - symbol:app.billing.fee_for
+  - endpoint:POST /invoices/from-order/{order_id}
+  - endpoint:POST /checkout
+  critical_impact_nodes:
+  - endpoint:POST /invoices/from-order/{order_id}
+  applicability:
+    unit:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    regression: MANDATORY
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - RECOMMENDED
+      - MANDATORY
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

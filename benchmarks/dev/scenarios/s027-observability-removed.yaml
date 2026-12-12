@@ -1,0 +1,29 @@
+id: s027-observability-removed
+workflow: change
+fixture: examples/ref-app-py
+description: Request-id middleware no longer sets the response header
+change:
+  kind: pr
+  edits:
+  - path: app/observability.py
+    find: '    response.headers["x-request-id"] = request.state.request_id
+
+      '
+    replace: ''
+golden:
+  impact_nodes:
+  - symbol:app.observability.request_context
+  critical_impact_nodes:
+  - symbol:app.observability.request_context
+  applicability:
+    observability:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+      - CONDITIONAL
+    regression: MANDATORY
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: false

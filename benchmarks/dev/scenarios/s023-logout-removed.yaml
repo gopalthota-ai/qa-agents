@@ -1,0 +1,27 @@
+id: s023-logout-removed
+workflow: change
+fixture: examples/ref-app-py
+description: Logout endpoint deleted (contract removal)
+change:
+  kind: pr
+  edits:
+  - path: app/auth.py
+    find: "\n\n@router.post(\"/logout\", status_code=204)\ndef logout(authorization: str | None = Header(default=None)) -> None:\n    s = current_session(authorization)\n    get_db().execute(\"UPDATE sessions\
+      \ SET revoked = 1 WHERE token = ?\", (s.token,))\n    _session_cache.invalidate(s.token)\n"
+    replace: '
+
+      '
+golden:
+  impact_nodes:
+  - endpoint:POST /auth/logout
+  critical_impact_nodes: []
+  applicability:
+    contract: MANDATORY
+    api_consumer_impact: MANDATORY
+    backward_compatibility: MANDATORY
+  mandatory_capabilities:
+  - contract
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: true

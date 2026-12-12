@@ -1,11 +1,13 @@
 id: s010-hotfix-backport
 workflow: patch
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: Hotfix for null tenant in billing, backport to 2 release families
+description: 'Hotfix: null tenant in billing falls back to the order''s tenant; backport to two families'
 change:
   kind: patch
-  path: fixtures/s010-hotfix-backport.patch
+  edits:
+  - path: app/billing.py
+    find: '    tenant = get_db().one("SELECT plan FROM tenants WHERE id = ?", (tenant_id,))'
+    replace: "    tenant_id = tenant_id or order[\"tenant_id\"]\n    tenant = get_db().one(\"SELECT plan FROM tenants WHERE id = ?\", (tenant_id,))"
 golden:
   impact_nodes:
   - symbol:app.billing.issue_invoice
@@ -14,12 +16,19 @@ golden:
   critical_impact_nodes:
   - symbol:app.billing.issue_invoice
   applicability:
-    patch_regression: MANDATORY
+    patch: MANDATORY
+    backport:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    regression: MANDATORY
   mandatory_capabilities:
   - patch
-  - backport
-  - cumulative_patch
   - regression
   seeded_defects:
   - null-tenant-invoice
+  complete_impact: false
 safety_critical: false
+target_versions:
+- 2.x
+- 3.x

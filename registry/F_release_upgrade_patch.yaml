@@ -7,8 +7,8 @@ capabilities:
   - {id: backward_compatibility, name: Backward compatibility, description: "Existing customers and integrations.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Contract, Config]}]}
   - {id: forward_compatibility, name: Forward compatibility, description: "Newer component interactions.", priority_default: P2}
   - {id: mixed_version, name: Mixed-version testing, description: "Rolling deployments.", priority_default: P1, applicability_signals: [{node_types: [Service, Migration]}]}
-  - {id: patch, name: Patch testing, description: "Targeted fixes and related regressions.", priority_default: P0}
-  - {id: backport, name: Backport testing, description: "Branch-specific compatibility.", priority_default: P0}
+  - {id: patch, name: Patch testing, description: "Targeted fixes and related regressions.", priority_default: P0, applicability_signals: [{change_kinds: [patch]}]}
+  - {id: backport, name: Backport testing, description: "Branch-specific compatibility.", priority_default: P0, applicability_signals: [{change_kinds: [backport]}]}
   - {id: cumulative_patch, name: Cumulative patch testing, description: "Interactions between multiple fixes.", priority_default: P1}
   - {id: canary, name: Canary validation, description: "Limited customer rollout.", priority_default: P1}
   - {id: blue_green, name: Blue-green deployment testing, description: "Environment switching.", priority_default: P2}

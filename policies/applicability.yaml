@@ -1,0 +1,40 @@
+# Organization policy for the Quality Applicability Engine (plan §5). Editable; every value is explained.
+# Capabilities pinned MANDATORY on every change regardless of analysis.
+pinned_mandatory: [regression, sast, secrets_scanning]
+# Capabilities with no graph signal that still apply to any code change (never NOT_APPLICABLE on code changes).
+general_on_code_change: [unit, smoke, sanity, negative, boundary, exploratory, test_data_quality, flakiness_detection, mutation, property_based,
+                         differential, uat, model_based, metamorphic, component]
+# Positive evidence of absence is only accepted when all of these hold for the impacted region.
+not_applicable_requires: {min_dependency_resolution: 0.8, snapshot_fresh: true, no_tier2_in_region: true}
+# Signal vocabulary the analyzers cannot observe yet. Capabilities whose signals are all unobservable stay UNKNOWN
+# until the profile declares them (e.g. slos: [...], runbooks: true, incidents: [...]).
+unobservable_node_types: [Runbook, Incident, SLO, Alert, BusinessRule, Release, Workflow]
+# When the change region is high risk and the graph is uncertain, these become MANDATORY (conservative scope).
+high_risk_baseline: [regression, api, integration, unit, tenant_isolation, authorization]
+# Risk thresholds
+high_risk_level: HIGH
+# Signal strength. Evidence is STRONG when it comes from the changed symbols themselves (seeds, their direct edges,
+# change kinds, contract/dependency changes, boundaries). Evidence that only comes from nodes reached transitively is
+# WEAK and classifies one level lower than the capability priority (P0 -> RECOMMENDED). Domains listed here need one of
+# the change kinds for their Endpoint/Table evidence to count as strong at all.
+domain_strength_requires:
+  B_performance: [cache, background_job, schema, dependency, infra, config, added_endpoint, concurrency]
+  C_chaos_resilience: [cache, background_job, dependency, infra, config, added_endpoint]
+  I_production_operations: [added_endpoint, background_job, infra, config, schema]
+# Capabilities with no registry signal, by domain: how a change is judged when nothing observable points at them.
+#   general            -> RECOMMENDED (P0) / CONDITIONAL on any code change
+#   scope              -> NOT_APPLICABLE unless the change touches infra/config/dependency/build/schema/background_job (then CONDITIONAL)
+#   conditional_on_code-> CONDITIONAL on code changes touching auth/sensitive data, otherwise NOT_APPLICABLE
+#   scope_tables       -> CONDITIONAL when tables are in the region, otherwise NOT_APPLICABLE
+#   scope_ui           -> CONDITIONAL when UI code is in the region, otherwise NOT_APPLICABLE
+no_signal_fallback:
+  A_functional: general
+  B_performance: scope
+  C_chaos_resilience: scope
+  D_security_privacy: conditional_on_code
+  E_data: scope_tables
+  F_release_upgrade_patch: scope
+  G_ux_compatibility: scope_ui
+  H_ai_agentic: scope
+  I_production_operations: scope
+scope_change_kinds: [infra, config, dependency, build, schema, background_job]

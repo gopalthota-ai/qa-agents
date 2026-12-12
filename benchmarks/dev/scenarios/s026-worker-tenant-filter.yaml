@@ -1,0 +1,30 @@
+id: s026-worker-tenant-filter
+workflow: change
+fixture: examples/ref-app-py
+description: Worker delivers webhooks without tenant partitioning check removed in enqueue
+change:
+  kind: pr
+  edits:
+  - path: app/worker.py
+    find: 'def enqueue_webhook(tenant_id: str, url: str, payload: dict) -> str:'
+    replace: 'def enqueue_webhook(tenant_id: str | None, url: str, payload: dict) -> str:'
+golden:
+  impact_nodes:
+  - symbol:app.worker.enqueue_webhook
+  - table:webhooks
+  critical_impact_nodes:
+  - symbol:app.worker.enqueue_webhook
+  applicability:
+    multi_tenant_data:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    unit:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: false
+safety_critical: true

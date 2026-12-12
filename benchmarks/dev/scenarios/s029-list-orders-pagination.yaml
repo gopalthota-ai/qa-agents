@@ -1,0 +1,32 @@
+id: s029-list-orders-pagination
+workflow: change
+fixture: examples/ref-app-py
+description: list_orders gains limit parameter
+change:
+  kind: pr
+  edits:
+  - path: app/orders.py
+    find: "def list_orders(ctx: TenantContext = Depends(get_tenant)) -> list[OrderOut]:\n    rows = get_db().query(\"SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at\", (ctx.tenant_id,))"
+    replace: "def list_orders(limit: int = 100, ctx: TenantContext = Depends(get_tenant)) -> list[OrderOut]:\n    rows = get_db().query(\"SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at LIMIT\
+      \ ?\", (ctx.tenant_id, limit))"
+golden:
+  impact_nodes:
+  - endpoint:GET /orders
+  critical_impact_nodes:
+  - endpoint:GET /orders
+  applicability:
+    api:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    boundary:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    tenant_isolation: MANDATORY
+  mandatory_capabilities:
+  - regression
+  - tenant_isolation
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

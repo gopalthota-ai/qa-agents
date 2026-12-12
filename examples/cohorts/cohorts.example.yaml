@@ -1,0 +1,14 @@
+# Customer cohort definitions (plan §6). Copy to .qa/products/<product>/cohorts.yaml. The platform never invents these.
+cohorts:
+  - {id: smb-shared, name: SMB on shared cluster, user_scale: small, data_scale: small, transaction_scale: small, deployment: shared, region: us,
+     version: current, flags: {new_checkout: true, invoice_pagination: true}, modules: [app/orders.py, app/checkout.py, app/invoices.py],
+     criticality: medium, share_of_customers: 0.7, source: provided}
+  - {id: enterprise-dedicated, name: Enterprise dedicated, user_scale: xl, data_scale: xl, transaction_scale: large, deployment: dedicated, region: us,
+     version: current, flags: {new_checkout: false, invoice_pagination: true}, customization: [custom_roles, webhook_rules], integrations: [erp, sso],
+     security: [sso, mfa, custom_roles], compliance: [soc2], operational: {slo_p95_ms: 300, maintenance_window: "Sun 02:00-04:00 UTC"},
+     criticality: critical, share_of_customers: 0.05, source: provided}
+  - {id: eu-regulated, name: EU regulated, user_scale: large, data_scale: large, deployment: shared, region: eu, version: previous,
+     flags: {new_checkout: false, invoice_pagination: false}, compliance: [gdpr, data_residency], security: [sso], criticality: high,
+     share_of_customers: 0.15, source: provided}
+  - {id: legacy-onprem, name: Legacy on-prem, user_scale: medium, deployment: dedicated, region: us, version: "2.x", flags: {},
+     modules: [app/export.py, app/invoices.py], customization: [scripts], criticality: high, share_of_customers: 0.1, source: provided}

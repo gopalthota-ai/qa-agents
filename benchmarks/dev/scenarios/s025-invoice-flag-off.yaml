@@ -1,0 +1,29 @@
+id: s025-invoice-flag-off
+workflow: change
+fixture: examples/ref-app-py
+description: invoice_pagination default off
+change:
+  kind: pr
+  edits:
+  - path: app/flags.py
+    find: '"invoice_pagination": True}'
+    replace: '"invoice_pagination": False}'
+golden:
+  impact_nodes:
+  - flag:invoice_pagination
+  - endpoint:GET /invoices
+  critical_impact_nodes:
+  - endpoint:GET /invoices
+  applicability:
+    feature_flag_states: MANDATORY
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - feature_flag_states
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

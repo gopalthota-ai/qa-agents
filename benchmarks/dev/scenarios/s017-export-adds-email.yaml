@@ -1,0 +1,31 @@
+id: s017-export-adds-email
+workflow: change
+fixture: examples/ref-app-py
+description: Export now includes customer email column (sensitive data in export)
+change:
+  kind: pr
+  edits:
+  - path: app/export.py
+    find: rows = get_db().query("SELECT id, order_id, customer_id, total_cents FROM invoices WHERE tenant_id = ?", (tenant_id,))
+    replace: rows = get_db().query("SELECT i.id, i.order_id, i.customer_id, i.total_cents, u.email FROM invoices i JOIN users u ON u.tenant_id = i.tenant_id WHERE i.tenant_id = ?", (tenant_id,))
+  - path: app/export.py
+    find: w.writerow(["id", "order_id", "customer_id", "total_cents"])
+    replace: w.writerow(["id", "order_id", "customer_id", "total_cents", "email"])
+golden:
+  impact_nodes:
+  - endpoint:GET /export/invoices.csv
+  - table:users
+  critical_impact_nodes:
+  - endpoint:GET /export/invoices.csv
+  applicability:
+    privacy:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    tenant_isolation: MANDATORY
+  mandatory_capabilities:
+  - tenant_isolation
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: true

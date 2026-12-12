@@ -17,11 +17,15 @@ bench_app = typer.Typer(help="Benchmarks")
 kernel_app = typer.Typer(help="Execution Kernel")
 product_app = typer.Typer(help="Products: onboard, refresh, profile, assess")
 graph_app = typer.Typer(help="Knowledge graph: stats, query, impact, retrieval eval")
+change_app = typer.Typer(help="Change-driven quality planning (PRs, commit ranges, working tree)")
+feature_app = typer.Typer(help="Feature-driven quality planning (requirement documents)")
 app.add_typer(registry_app, name="registry")
 app.add_typer(bench_app, name="bench")
 app.add_typer(kernel_app, name="kernel")
 app.add_typer(product_app, name="product")
 app.add_typer(graph_app, name="graph")
+app.add_typer(change_app, name="change")
+app.add_typer(feature_app, name="feature")
 console = Console()
 
 WORKSPACE = Path(os.environ.get("QA_WORKSPACE", ".qa"))
@@ -272,6 +276,87 @@ def graph_eval_impact(product: str, cases: Path) -> None:
 
     svc = _svc(); snap = svc.latest(product)
     console.print_json(json.dumps(evaluate_impact(svc.store, snap.id, yaml.safe_load(cases.read_text())["cases"])))
+
+
+# -- planning ------------------------------------------------------------------------------------
+def _gateway(no_llm: bool):
+    if no_llm:
+        return None
+    from qa_core.model_gateway import ModelGateway, load_config
+
+    gw = ModelGateway(load_config())
+    if not any(gw.health().values()):
+        console.print("[yellow]no model provider reachable: running deterministic tiers only[/yellow]")
+        return None
+    return gw
+
+
+def _emit(pkg, out: Path | None, product: str) -> Path:
+    from qa_core.orchestration import write_package
+
+    md, _js = write_package(pkg, out or (WORKSPACE / "products" / product / "packages"))
+    console.print(f"risk {pkg.risk.level} ({pkg.risk.score}) · {len(pkg.test_cases)} cases · select {len(pkg.regression.selected)}/{pkg.regression.total_tests} tests · "
+                  f"auditor {pkg.audit.verdict} · budget {pkg.budget.calls} calls/{pkg.budget.tokens_used} tokens")
+    console.print(f"package: {md}")
+    return md
+
+
+@bench_app.command("scenarios")
+def bench_scenarios_cmd(folder: Path = Path("benchmarks/dev/scenarios"), profile: str = "quick", llm: Annotated[bool, typer.Option("--llm", help="use the configured model gateway")] = False,
+                        only: Annotated[list[str] | None, typer.Option("--only")] = None, maturity: str = "alpha",
+                        out: Path = Path("benchmarks/baselines/dev-scenarios"), keep: Path | None = None) -> None:
+    """Replay benchmark scenarios on the reference app and score the planning workflow against goldens."""
+    import tempfile
+
+    from benchmarks.harness import run_benchmark, write_results
+
+    with tempfile.TemporaryDirectory(prefix="qa-bench-ws-") as ws:
+        agg, results = run_benchmark(folder, Path(ws), profile=profile, gateway=_gateway(not llm), only=only, maturity=maturity, keep=keep,
+                                     progress=lambda r: console.print(f"  {'[green]ok[/green]' if r.ok else '[red]ERR[/red]'} {r.id} crit={r.critical_recall} "
+                                                                      f"prec={r.impact_precision} mand={r.mandatory_recall} appl={r.applicability_hits}/{r.applicability_total} "
+                                                                      f"naU={len(r.unsupported_not_applicable)} {r.latency_s}s{'  ' + r.error if r.error else ''}"))
+    md, _js = write_results(agg, results, out)
+    for k, v in agg["thresholds"].items():
+        console.print(f"  {k}: {v}")
+    console.print(f"[{'green' if agg['passed'] else 'red'}]passed={agg['passed']}[/] report: {md}")
+    if not agg["passed"]:
+        raise typer.Exit(1)
+
+
+@change_app.command("analyze")
+def change_analyze(product: str, base: str = "origin/main", head: str | None = None, pr: int | None = None,
+                   profile: str = "standard", no_llm: bool = False, out: Path | None = None, publish: bool = False,
+                   title: str = "", patch_versions: Annotated[list[str] | None, typer.Option("--patch-version")] = None) -> None:
+    """Analyze a change (PR number, base..head range, or base vs working tree) and write the quality package."""
+    from integrations import github
+    from qa_core.orchestration import render_package, run_change_workflow
+
+    svc = _svc()
+    root = svc.repo_root(product)
+    description = ""
+    if pr is not None:
+        info = github.pull_request(root, pr)
+        github.checkout_pr(root, pr)
+        base, head, title, description = info.base_sha, info.head_sha, info.title, info.body
+    pkg = run_change_workflow(svc, product, base, head, profile=profile, gateway=_gateway(no_llm), title=title, description=description,
+                              workflow="patch" if patch_versions else "change", target_versions=patch_versions)
+    _emit(pkg, out, product)
+    if publish:
+        if pr is None:
+            console.print("[red]--publish needs --pr[/red]"); raise typer.Exit(2)
+        url = github.publish_comment(root, pr, render_package(pkg, pr_mode=True))
+        console.print(f"published: {url}")
+
+
+@feature_app.command("analyze")
+def feature_analyze(product: str, doc: Path, profile: str = "standard", no_llm: bool = False, out: Path | None = None, title: str | None = None) -> None:
+    """Analyze a requirement document (Markdown/PDF) against the product graph and write the quality package."""
+    from qa_core.orchestration import run_feature_workflow
+
+    pkg = run_feature_workflow(_svc(), product, doc, profile=profile, gateway=_gateway(no_llm), title=title)
+    _emit(pkg, out, product)
+    for r in pkg.requirements[:15]:
+        console.print(f"  {r.id} [{r.kind}] {r.text[:90]} -> {', '.join(r.mapped_nodes) or 'unmapped'}{'  ⚠ ' + '; '.join(r.ambiguities) if r.ambiguities else ''}")
 
 
 if __name__ == "__main__":

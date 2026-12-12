@@ -1,7 +1,7 @@
 domain: I_production_operations
 capabilities:
   - {id: synthetic_monitoring, name: Synthetic monitoring, description: "Continuous critical workflow validation.", priority_default: P1, applicability_signals: [{node_types: [Workflow]}]}
-  - {id: observability, name: Observability testing, description: "Logs, metrics and traces for new paths.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Job]}], gate_template: observability}
+  - {id: observability, name: Observability testing, description: "Logs, metrics and traces for new paths.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Job, Service]}, {change_kinds: [observability, infra]}], gate_template: observability}
   - {id: alert_validation, name: Alert validation, description: "Correct alert triggering and routing.", priority_default: P1, applicability_signals: [{node_types: [Alert, SLO]}]}
   - {id: slo_validation, name: SLO validation, description: "Service-level objectives.", priority_default: P0, applicability_signals: [{node_types: [SLO]}]}
   - {id: production_verification, name: Production verification, description: "Controlled, read-only post-deployment checks.", priority_default: P0, safety_class: benign}

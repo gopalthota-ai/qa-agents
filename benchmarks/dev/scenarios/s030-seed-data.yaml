@@ -1,0 +1,31 @@
+id: s030-seed-data
+workflow: change
+fixture: examples/ref-app-py
+description: Seed data adds a third tenant (test data change)
+change:
+  kind: pr
+  edits:
+  - path: app/seed.py
+    find: '    db.execute("INSERT INTO tenants (id, name, plan, region) VALUES (''t-beta'', ''Beta Corp'', ''standard'', ''eu'')")'
+    replace: "    db.execute(\"INSERT INTO tenants (id, name, plan, region) VALUES ('t-beta', 'Beta Corp', 'standard', 'eu')\")\n    db.execute(\"INSERT INTO tenants (id, name, plan, region) VALUES ('t-gamma',\
+      \ 'Gamma', 'standard', 'apac')\")"
+golden:
+  impact_nodes:
+  - symbol:app.seed.seed
+  critical_impact_nodes:
+  - symbol:app.seed.seed
+  applicability:
+    test_data_quality:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    data_migration:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

@@ -1,0 +1,25 @@
+id: s011-docs-only
+workflow: change
+fixture: examples/ref-app-py
+description: README wording change
+change:
+  kind: pr
+  edits:
+  - path: README.md
+    find: '# Reference app 1: ref-app-py'
+    replace: '# Reference app 1: ref-app-py (docs tweak)'
+golden:
+  impact_nodes: []
+  critical_impact_nodes: []
+  applicability:
+    unit: NOT_APPLICABLE
+    api:
+      in:
+      - NOT_APPLICABLE
+    tenant_isolation:
+      in:
+      - NOT_APPLICABLE
+  mandatory_capabilities: []
+  seeded_defects: []
+  complete_impact: true
+safety_critical: false

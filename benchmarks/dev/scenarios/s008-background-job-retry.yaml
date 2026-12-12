@@ -1,11 +1,16 @@
 id: s008-background-job-retry
 workflow: change
 fixture: examples/ref-app-py
-base_sha: HEAD
-description: Adds retry loop without backoff to webhook worker
+description: Webhook worker retries forever without backoff
 change:
   kind: pr
-  path: fixtures/s008-background-job-retry.patch
+  edits:
+  - path: app/worker.py
+    find: MAX_ATTEMPTS = 3
+    replace: MAX_ATTEMPTS = 10**9
+  - path: app/worker.py
+    find: '    for row in get_db().query("SELECT * FROM webhooks WHERE delivered = 0 AND attempts < ?", (MAX_ATTEMPTS,)):'
+    replace: "    while True:\n      rows = get_db().query(\"SELECT * FROM webhooks WHERE delivered = 0 AND attempts < ?\", (MAX_ATTEMPTS,))\n      if not rows:\n        break\n      for row in rows:"
 golden:
   impact_nodes:
   - symbol:app.worker.deliver_pending
@@ -13,12 +18,27 @@ golden:
   critical_impact_nodes:
   - symbol:app.worker.deliver_pending
   applicability:
-    retry_timeout: MANDATORY
-    idempotency: MANDATORY
+    retry_timeout:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    idempotency:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    queue_performance:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
   mandatory_capabilities:
-  - retry_timeout
-  - queue_performance
-  - idempotency
+  - regression
+  - unit
   seeded_defects:
   - unbounded-retry
+  complete_impact: false
 safety_critical: false

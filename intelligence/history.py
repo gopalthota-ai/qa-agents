@@ -72,3 +72,12 @@ def collect(root: Path, since_days: int = 180, max_commits: int = 3000, max_file
                 h.co_changes[(a, b)] += 1
     h.authors = {f: len(s) for f, s in authors.items()}
     return h
+
+
+def git_dirty(root: Path) -> bool:
+    """True when the working tree has uncommitted changes (a snapshot of it must not stand in for its commit)."""
+    try:
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, capture_output=True, text=True, check=True).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+    return bool(out.strip())
