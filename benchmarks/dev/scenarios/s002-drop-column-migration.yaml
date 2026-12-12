@@ -1,0 +1,26 @@
+id: s002-drop-column-migration
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: Migration drops orders.legacy_status
+change:
+  kind: pr
+  path: fixtures/s002-drop-column-migration.patch
+golden:
+  impact_nodes:
+  - table:orders
+  - symbol:app.orders.transition_order
+  - migration:migrations/0002_orders_legacy_status.py
+  critical_impact_nodes:
+  - symbol:app.orders.transition_order
+  applicability:
+    data_migration: MANDATORY
+    rollback: MANDATORY
+  mandatory_capabilities:
+  - data_migration
+  - rollback
+  - backward_compatibility
+  - upgrade
+  seeded_defects:
+  - write-to-dropped-column
+safety_critical: true

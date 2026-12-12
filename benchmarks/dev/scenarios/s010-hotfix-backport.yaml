@@ -1,0 +1,25 @@
+id: s010-hotfix-backport
+workflow: patch
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: Hotfix for null tenant in billing, backport to 2 release families
+change:
+  kind: patch
+  path: fixtures/s010-hotfix-backport.patch
+golden:
+  impact_nodes:
+  - symbol:app.billing.issue_invoice
+  - endpoint:POST /invoices/from-order/{order_id}
+  - endpoint:POST /checkout
+  critical_impact_nodes:
+  - symbol:app.billing.issue_invoice
+  applicability:
+    patch_regression: MANDATORY
+  mandatory_capabilities:
+  - patch
+  - backport
+  - cumulative_patch
+  - regression
+  seeded_defects:
+  - null-tenant-invoice
+safety_critical: false

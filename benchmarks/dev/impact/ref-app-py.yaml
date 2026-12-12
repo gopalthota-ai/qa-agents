@@ -1,0 +1,104 @@
+# Hand-checked impact goldens for examples/ref-app-py (Phase 1 acceptance: >=95% recall on critical nodes).
+# expected: nodes that must be reported impacted; critical: subset that must never be missed;
+# forbidden: nodes that must NOT be reported (precision guard).
+cases:
+  - name: billing-issue-invoice
+    seeds: [symbol:app.billing.issue_invoice]
+    expected: ["endpoint:POST /checkout", "endpoint:POST /invoices/from-order/{order_id}",
+               "test:tests/test_invoices.py::test_invoice_from_order", "test:tests/test_checkout.py::test_legacy_checkout_issues_invoice"]
+    critical: ["endpoint:POST /checkout", "endpoint:POST /invoices/from-order/{order_id}"]
+    forbidden: ["endpoint:GET /export/invoices.csv", "endpoint:POST /auth/login", "endpoint:GET /orders"]
+  - name: export-csv
+    complete: true
+    seeds: [symbol:app.export.export_invoices_csv]
+    expected: ["endpoint:GET /export/invoices.csv"]
+    forbidden: ["endpoint:POST /orders", "endpoint:GET /invoices"]
+  - name: tenant-context
+    seeds: [symbol:app.tenants.get_tenant]
+    expected: ["endpoint:POST /checkout", "endpoint:GET /invoices", "endpoint:POST /invoices/from-order/{order_id}", "endpoint:POST /orders",
+               "endpoint:GET /orders", "endpoint:GET /orders/{order_id}", "endpoint:POST /orders/{order_id}/transition/{status}",
+               "endpoint:GET /export/invoices.csv"]
+    forbidden: ["endpoint:POST /auth/login", "endpoint:GET /health"]
+  - name: load-session
+    seeds: [symbol:app.auth.load_session]
+    expected: ["endpoint:POST /auth/refresh", "endpoint:POST /auth/logout", "endpoint:POST /orders", "endpoint:GET /invoices",
+               "endpoint:POST /checkout", "endpoint:GET /export/invoices.csv"]
+    forbidden: ["endpoint:POST /auth/login", "endpoint:GET /health"]
+  - name: ttl-cache-get
+    seeds: [symbol:app.cache.TTLCache.get]
+    expected: ["endpoint:POST /auth/refresh", "endpoint:POST /orders", "endpoint:GET /invoices", "test:tests/test_auth.py::test_refresh_rotates_token"]
+    forbidden: ["endpoint:POST /auth/login"]
+  - name: sessions-table
+    seeds: [table:sessions]
+    expected: ["endpoint:POST /auth/login", "endpoint:POST /auth/refresh", "endpoint:POST /auth/logout", "symbol:app.auth.load_session"]
+    critical: ["endpoint:POST /auth/login", "endpoint:POST /auth/refresh"]
+    forbidden: ["endpoint:GET /health"]
+  - name: flag-new-checkout
+    seeds: [flag:new_checkout]
+    expected: ["endpoint:POST /checkout", "test:tests/test_checkout.py::test_new_checkout_for_beta_tenant",
+               "test:tests/test_checkout.py::test_legacy_checkout_issues_invoice"]
+    forbidden: ["endpoint:GET /invoices", "endpoint:POST /orders"]
+  - name: flag-invoice-pagination
+    complete: true
+    seeds: [flag:invoice_pagination]
+    expected: ["endpoint:GET /invoices", "test:tests/test_invoices.py::test_invoice_pagination"]
+    forbidden: ["endpoint:POST /checkout"]
+  - name: invoice-out-model
+    seeds: [symbol:app.models.InvoiceOut]
+    expected: ["endpoint:GET /invoices", "endpoint:POST /invoices/from-order/{order_id}"]
+    forbidden: ["endpoint:POST /orders", "endpoint:POST /auth/login"]
+  - name: flags-file
+    seeds: [file:app/flags.py]
+    expected: ["endpoint:POST /checkout", "endpoint:GET /invoices", "flag:new_checkout", "flag:invoice_pagination"]
+    forbidden: ["endpoint:POST /auth/login"]
+  - name: create-order
+    seeds: [symbol:app.orders.create_order]
+    expected: ["endpoint:POST /orders", "endpoint:POST /checkout", "test:tests/test_orders.py::test_create_and_list_orders",
+               "test:tests/test_orders.py::test_order_is_tenant_scoped", "test:tests/test_checkout.py::test_legacy_checkout_issues_invoice"]
+    critical: ["endpoint:POST /orders", "endpoint:POST /checkout"]
+    forbidden: ["endpoint:GET /export/invoices.csv", "endpoint:POST /auth/login"]
+  - name: worker-no-endpoints
+    complete: true
+    seeds: [symbol:app.worker.deliver_pending]
+    expected: []
+    forbidden: ["endpoint:POST /orders", "endpoint:GET /invoices", "endpoint:POST /auth/login"]
+  - name: webhooks-table
+    complete: true
+    seeds: [table:webhooks]
+    expected: ["symbol:app.worker.enqueue_webhook", "symbol:app.worker.deliver_pending"]
+    forbidden: ["endpoint:POST /orders"]
+  - name: migration-0002
+    seeds: ["migration:migrations/0002_orders_legacy_status.py"]
+    expected: ["table:orders"]
+  - name: orders-table
+    seeds: [table:orders]
+    expected: ["endpoint:POST /orders", "endpoint:GET /orders", "endpoint:GET /orders/{order_id}",
+               "endpoint:POST /orders/{order_id}/transition/{status}", "endpoint:POST /invoices/from-order/{order_id}", "endpoint:POST /checkout",
+               "migration:migrations/0002_orders_legacy_status.py"]
+    critical: ["endpoint:POST /orders/{order_id}/transition/{status}", "endpoint:POST /invoices/from-order/{order_id}"]
+    forbidden: ["endpoint:POST /auth/login", "endpoint:GET /health"]
+  - name: is-enabled
+    complete: true
+    seeds: [symbol:app.flags.is_enabled]
+    expected: ["endpoint:POST /checkout", "endpoint:GET /invoices"]
+    forbidden: ["endpoint:POST /orders"]
+  - name: get-db
+    seeds: [symbol:app.db.get_db]
+    expected: ["endpoint:POST /auth/login", "endpoint:POST /orders", "endpoint:GET /invoices", "endpoint:POST /checkout",
+               "endpoint:GET /export/invoices.csv", "symbol:app.worker.deliver_pending"]
+    forbidden: ["endpoint:GET /health"]
+  - name: endpoint-post-orders
+    seeds: ["endpoint:POST /orders"]
+    expected: ["test:tests/test_orders.py::test_create_and_list_orders", "test:tests/test_orders.py::test_order_is_tenant_scoped",
+               "test:tests/test_orders.py::test_member_cannot_transition", "symbol:web/src/api.ts:ApiClient.createOrder"]
+    forbidden: ["symbol:web/src/api.ts:ApiClient.listInvoices"]
+  - name: endpoint-get-invoices
+    complete: true
+    seeds: ["endpoint:GET /invoices"]
+    expected: ["test:tests/test_invoices.py::test_invoice_pagination", "symbol:web/src/api.ts:ApiClient.listInvoices"]
+    forbidden: ["symbol:web/src/api.ts:ApiClient.createOrder"]
+  - name: web-format-total
+    complete: true
+    seeds: ["symbol:web/src/invoices.ts:formatTotal"]
+    expected: ["test:web/src/invoices.test.ts::invoices view > formats totals", "symbol:web/src/invoices.ts:renderRows"]
+    forbidden: ["test:web/src/invoices.test.ts::invoices view > computes page count"]

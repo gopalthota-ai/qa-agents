@@ -1,0 +1,31 @@
+id: s001-auth-token-cache
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: Token caching in Redis for session refresh
+change:
+  kind: pr
+  path: fixtures/s001-auth-token-cache.patch
+golden:
+  impact_nodes:
+  - symbol:app.auth.load_session
+  - symbol:app.cache.TTLCache.get
+  - endpoint:POST /auth/refresh
+  - table:sessions
+  critical_impact_nodes:
+  - endpoint:POST /auth/refresh
+  applicability:
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+    tenant_isolation: MANDATORY
+  mandatory_capabilities:
+  - tenant_isolation
+  - cache_performance
+  - authentication
+  - retry_timeout
+  - observability
+  seeded_defects:
+  - stale-token-after-revocation
+safety_critical: true

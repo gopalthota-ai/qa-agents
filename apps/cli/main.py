@@ -15,9 +15,13 @@ app = typer.Typer(help="qa-agents: local-first AI Quality Engineering platform",
 registry_app = typer.Typer(help="Quality Capability Registry")
 bench_app = typer.Typer(help="Benchmarks")
 kernel_app = typer.Typer(help="Execution Kernel")
+product_app = typer.Typer(help="Products: onboard, refresh, profile, assess")
+graph_app = typer.Typer(help="Knowledge graph: stats, query, impact, retrieval eval")
 app.add_typer(registry_app, name="registry")
 app.add_typer(bench_app, name="bench")
 app.add_typer(kernel_app, name="kernel")
+app.add_typer(product_app, name="product")
+app.add_typer(graph_app, name="graph")
 console = Console()
 
 WORKSPACE = Path(os.environ.get("QA_WORKSPACE", ".qa"))
@@ -127,6 +131,147 @@ def kernel_audit(n: int = 20) -> None:
     for e in log.tail(n):
         console.print(f"{e['seq']:>4} {e['ts'][:19]} {e['actor']:<10} {e['action']:<18} {e['subject']} {e['details']}")
     console.print("chain valid:", log.verify_chain())
+
+
+# -- product -------------------------------------------------------------------------------------
+def _svc():
+    from intelligence.service import IntelligenceService
+
+    return IntelligenceService(WORKSPACE)
+
+
+def _scores_table(snap) -> Table:
+    t = Table(title=f"snapshot {snap.id} @ {snap.sha[:12]} ({snap.branch})")
+    t.add_column("score"); t.add_column("value")
+    for k, v in snap.scores.model_dump().items():
+        if k != "schema_version":
+            t.add_row(k, str(v))
+    t.add_row("files / analyzed", f"{snap.stats.get('files')} / {snap.stats.get('analyzed')}")
+    t.add_row("duration", f"{snap.stats.get('duration_ms')} ms")
+    t.add_row("blind spots", str(len(snap.blind_spots)))
+    return t
+
+
+@product_app.command("onboard")
+def product_onboard(path: Path, product: str | None = None, branch: str | None = None) -> None:
+    """Index a repository, detect its profile and store the first snapshot."""
+    snap, prof = _svc().onboard(path, product, branch, progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    console.print(_scores_table(snap))
+    console.print(f"profile: {prof.name} · {prof.tenancy} · {prof.endpoints} endpoints · {prof.tests} tests · tiers {prof.tiers}")
+    for b in snap.blind_spots:
+        console.print(f"  [yellow]blind spot[/yellow] {b.kind}: {b.detail}")
+
+
+@product_app.command("refresh")
+def product_refresh(product: str, full: bool = False) -> None:
+    """Incremental re-index (changed files + dependants). --full re-analyzes everything."""
+    snap = _svc().refresh(product, full=full, progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    console.print(_scores_table(snap))
+
+
+@product_app.command("list")
+def product_list() -> None:
+    svc = _svc()
+    t = Table(title="products"); t.add_column("id"); t.add_column("repo"); t.add_column("snapshots"); t.add_column("latest sha")
+    for pid, meta in svc.products().items():
+        snaps = svc.store.list_snapshots(pid)
+        t.add_row(pid, meta["repo_root"], str(len(snaps)), snaps[-1].sha[:12] if snaps else "-")
+    console.print(t)
+
+
+@product_app.command("profile")
+def product_profile(product: str, set: Annotated[list[str] | None, typer.Option("--set", help="key=value correction")] = None,
+                    reason: str = "") -> None:
+    """Show the product profile; --set key=value records a human correction that overrides detection."""
+    svc = _svc()
+    prof = svc.profile(product)
+    for kv in set or []:
+        k, _, v = kv.partition("=")
+        prof = svc.correct_profile(product, k, v, reason=reason)
+    if prof is None:
+        raise typer.Exit(1)
+    console.print_json(prof.model_dump_json())
+
+
+@product_app.command("coverage")
+def product_coverage(product: str, import_: Annotated[Path, typer.Option("--import")], prefix: str = "") -> None:
+    """Import coverage.py JSON (--show-contexts) or lcov to upgrade test mapping from static to measured."""
+    console.print_json(json.dumps(_svc().import_coverage(product, import_, prefix)))
+
+
+@product_app.command("assess")
+def product_assess(product: str, out: Path | None = None) -> None:
+    """Run the product assessment workflow: profile, coverage gaps, risk heat map, blind spots."""
+    from rich.markdown import Markdown
+
+    _a, md = _svc().assess(product)
+    if out:
+        out.write_text(md)
+        console.print(f"written {out}")
+    else:
+        console.print(Markdown(md))
+
+
+# -- graph ---------------------------------------------------------------------------------------
+@graph_app.command("stats")
+def graph_stats(product: str) -> None:
+    svc = _svc(); snap = svc.latest(product)
+    console.print(_scores_table(snap))
+    t = Table(title="graph"); t.add_column("kind"); t.add_column("count")
+    for k, v in sorted(svc.store.counts(snap.id).items()):
+        t.add_row(k, str(v))
+    console.print(t)
+
+
+@graph_app.command("query")
+def graph_query(product: str, text: str, k: Annotated[int, typer.Option("-k", "--k")] = 10, embeddings: bool = False) -> None:
+    """Retrieve graph nodes for a natural-language query (BM25; --embeddings adds gateway embeddings)."""
+    from intelligence.retrieval import Retriever
+
+    svc = _svc(); snap = svc.latest(product)
+    gw = None
+    if embeddings:
+        from qa_core.model_gateway import ModelGateway, load_config
+
+        gw = ModelGateway(load_config())
+    for h in Retriever(svc.store, snap.id, gateway=gw).search(text, k=k):
+        console.print(f"{h.score:6.2f}  {h.node.id}  [dim]{h.node.path or ''}[/dim]")
+
+
+@graph_app.command("impact")
+def graph_impact(product: str, node: Annotated[list[str], typer.Argument()], depth: int = 6, co_change: bool = False) -> None:
+    """Who depends on these nodes: tests, endpoints, tables, boundaries, flags."""
+    from intelligence.impact import impact
+
+    svc = _svc(); snap = svc.latest(product)
+    r = impact(svc.store, snap.id, node, max_depth=depth, include_co_change=co_change)
+    console.print(f"impacted nodes: {len(r.impacted)}{' (truncated)' if r.truncated else ''}")
+    for label, items in (("endpoints", r.endpoints), ("tests", r.tests), ("tables", r.tables)):
+        console.print(f"[bold]{label}[/bold]: " + ", ".join(i.node.id for i in items))
+    console.print(f"[bold]boundaries[/bold]: {', '.join(r.boundaries)}   [bold]flags[/bold]: {', '.join(r.flags)}")
+
+
+@graph_app.command("eval-retrieval")
+def graph_eval_retrieval(product: str, cases: Path, k: Annotated[int, typer.Option("-k", "--k")] = 10) -> None:
+    """Recall@k / MRR against a YAML of {query, expected: [node ids]} cases."""
+    import yaml
+
+    from intelligence.retrieval import Retriever, evaluate
+
+    svc = _svc(); snap = svc.latest(product)
+    data = yaml.safe_load(cases.read_text())
+    console.print_json(json.dumps(evaluate(Retriever(svc.store, snap.id), data["cases"], k=k)))
+
+
+@graph_app.command("eval-impact")
+def graph_eval_impact(product: str, cases: Path) -> None:
+    """Impact recall/precision against a YAML of {seeds, expected_endpoints, expected_tests} cases."""
+    import yaml
+
+    from intelligence.impact import evaluate_impact
+
+    svc = _svc(); snap = svc.latest(product)
+    console.print_json(json.dumps(evaluate_impact(svc.store, snap.id, yaml.safe_load(cases.read_text())["cases"])))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,23 @@
+id: s005-feature-flag-checkout
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: New checkout behind feature flag
+change:
+  kind: pr
+  path: fixtures/s005-feature-flag-checkout.patch
+golden:
+  impact_nodes:
+  - flag:new_checkout
+  - endpoint:POST /checkout
+  critical_impact_nodes:
+  - endpoint:POST /checkout
+  applicability:
+    feature_flag_states: MANDATORY
+  mandatory_capabilities:
+  - feature_flag_states
+  - feature_interaction
+  - dark_launch
+  seeded_defects:
+  - flag-off-path-regressed
+safety_critical: false

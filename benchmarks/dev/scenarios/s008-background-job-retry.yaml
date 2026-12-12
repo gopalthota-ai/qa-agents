@@ -1,0 +1,24 @@
+id: s008-background-job-retry
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: Adds retry loop without backoff to webhook worker
+change:
+  kind: pr
+  path: fixtures/s008-background-job-retry.patch
+golden:
+  impact_nodes:
+  - symbol:app.worker.deliver_pending
+  - table:webhooks
+  critical_impact_nodes:
+  - symbol:app.worker.deliver_pending
+  applicability:
+    retry_timeout: MANDATORY
+    idempotency: MANDATORY
+  mandatory_capabilities:
+  - retry_timeout
+  - queue_performance
+  - idempotency
+  seeded_defects:
+  - unbounded-retry
+safety_critical: false

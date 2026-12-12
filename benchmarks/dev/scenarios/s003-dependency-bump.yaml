@@ -1,0 +1,22 @@
+id: s003-dependency-bump
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: fastapi and pydantic major bumps
+change:
+  kind: pr
+  path: fixtures/s003-dependency-bump.patch
+golden:
+  impact_nodes:
+  - package:fastapi
+  - package:pydantic
+  critical_impact_nodes: []
+  applicability:
+    dependency_compatibility: MANDATORY
+    regression: MANDATORY
+  mandatory_capabilities:
+  - sca
+  - dependency_compatibility
+  - regression
+  seeded_defects: []
+safety_critical: false

@@ -1,0 +1,18 @@
+# Retrieval goldens: query -> graph nodes that must appear in the top-k (Phase 1 acceptance: recall@10 >= 0.9).
+cases:
+  - {query: "login with email and password", expected: ["symbol:app.auth.login"]}
+  - {query: "refresh session token rotation", expected: ["symbol:app.auth.refresh"]}
+  - {query: "tenant isolation on invoice export", expected: ["symbol:app.export.export_invoices_csv"]}
+  - {query: "feature flag new checkout", expected: ["flag:new_checkout"]}
+  - {query: "order status transition", expected: ["symbol:app.orders.transition_order"]}
+  - {query: "invoice pagination page size", expected: ["symbol:app.invoices.list_invoices"]}
+  - {query: "webhook delivery retry attempts", expected: ["symbol:app.worker.deliver_pending"]}
+  - {query: "plan based billing fee", expected: ["symbol:app.billing.fee_for"]}
+  - {query: "sessions table", expected: ["table:sessions"]}
+  - {query: "request id middleware metrics counter", expected: ["symbol:app.observability.request_context"]}
+  - {query: "orders legacy status migration", expected: ["migration:migrations/0002_orders_legacy_status.py"]}
+  - {query: "csv export endpoint", expected: ["endpoint:GET /export/invoices.csv"]}
+  - {query: "format invoice total in web client", expected: ["symbol:web/src/invoices.ts:formatTotal"]}
+  - {query: "ttl cache invalidate key", expected: ["symbol:app.cache.TTLCache.invalidate"]}
+  - {query: "seed tenants and users", expected: ["symbol:app.seed.seed"]}
+  - {query: "hash password", expected: ["symbol:app.auth.hash_password"]}

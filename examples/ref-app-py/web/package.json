@@ -1,0 +1,8 @@
+{
+  "name": "ref-app-web",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "scripts": { "test": "vitest run" },
+  "devDependencies": { "typescript": "^5.6.0", "vitest": "^2.1.0" }
+}

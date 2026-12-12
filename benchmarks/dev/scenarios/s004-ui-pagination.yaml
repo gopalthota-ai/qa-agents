@@ -1,0 +1,28 @@
+id: s004-ui-pagination
+workflow: change
+fixture: examples/ref-app-py
+base_sha: HEAD
+description: Invoice table server-side pagination
+change:
+  kind: pr
+  path: fixtures/s004-ui-pagination.patch
+golden:
+  impact_nodes:
+  - endpoint:GET /invoices
+  - symbol:web/src/invoices.ts:pageCount
+  critical_impact_nodes:
+  - endpoint:GET /invoices
+  applicability:
+    visual_regression:
+      in:
+      - RECOMMENDED
+      - MANDATORY
+      - CONDITIONAL
+  mandatory_capabilities:
+  - e2e
+  - visual_regression
+  - accessibility
+  - api
+  seeded_defects:
+  - off-by-one-last-page
+safety_critical: false
