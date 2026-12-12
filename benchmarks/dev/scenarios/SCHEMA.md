@@ -16,6 +16,8 @@ golden:
   applicability: {cap: MANDATORY | {in: [..]}}
   mandatory_capabilities: [...]         # critical mandatory-testing recall
   seeded_defects: [...]
+  detectable_by_execution: true|false   # false: the defect cannot surface through test execution in the current phase (reason in execution_note)
+  execution_note: ...
 safety_critical: true|false             # any NOT_APPLICABLE on a golden-MANDATORY capability counts as unsupported
 target_versions: [...]                  # patch workflow
 ```

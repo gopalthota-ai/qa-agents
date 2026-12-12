@@ -170,3 +170,41 @@ def requirement_quality(ctx: AgentContext, doc_text: str, source: str) -> Requir
               "List gaps: things a tester would need that the document does not say (error handling, limits, tenancy, auditing).")
     return ctx.structured(Role.REASONING, RequirementsOut, system, [(f"SOURCE: {source}", False), (f"DOCUMENT:\n{doc_text[:16000]}", True)],
                           what="requirement_quality")
+
+
+# -- Automation Engineering (T4) ---------------------------------------------------------------------
+class FileOut(BaseModel):
+    path: str
+    content: str
+    notes: list[str] = Field(default_factory=list)
+
+
+def automation_engineer(ctx: AgentContext, digest_text: str, case: dict, skeleton: str | None, conventions: dict, language: str,
+                        known_paths: list[str], failure: str | None = None) -> FileOut | None:
+    """Author or repair one test file. Output is grounded: every HTTP path it mentions must exist in the graph."""
+    if not ctx.allows("T4", f"automation engineer ({case.get('id')})"):
+        return None
+    system = (f"Role: Automation Engineering. Write ONE complete {language} test file that implements the test case below using the repository's "
+              "conventions (fixtures, client, identities). Rules: every test asserts behaviour (never only status != 500); no skip/xfail/only; "
+              "use only endpoints, fixtures and symbols named in CONTEXT; do not invent data models. When FAILURE is given, fix the test's setup, "
+              "selectors, imports or data without weakening any assertion. Return the whole file in `content`.")
+    parts = [(f"CONTEXT:\n{digest_text}\nCONVENTIONS: {conventions}\nKNOWN HTTP PATHS: {known_paths}", False),
+             (f"CASE: {case}", False)]
+    if skeleton:
+        parts.append((f"CURRENT FILE ({case.get('path', '')}):\n{skeleton}", False))
+    if failure:
+        parts.append((f"FAILURE:\n{failure}", True))
+    out = ctx.structured(Role.CODE, FileOut, system, parts, what="automation engineer")
+    if out is None:
+        return None
+    import re
+
+    mentioned = set(re.findall(r"""["'`](/[A-Za-z0-9_\-/{}.:$]*)["'`]""", out.content))
+    patterns = {re.sub(r"\{[^}]*\}", "{}", p) for p in known_paths}
+    bad = [m for m in mentioned if re.sub(r"\{[^}]*\}|\$\{[^}]*\}|\b[0-9a-f-]{8,}\b|\bx\b", "{}", m) not in patterns and m not in known_paths and len(m) > 1]
+    ctx.grounding["cited"] += len(mentioned)
+    ctx.grounding["dropped"] += len(bad)
+    if bad:
+        ctx.budget.skipped.append(f"automation engineer: dropped file citing unknown paths {bad[:3]}")
+        return None
+    return out

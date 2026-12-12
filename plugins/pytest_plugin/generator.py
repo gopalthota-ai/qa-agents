@@ -1,0 +1,292 @@
+"""Deterministic pytest generation from graph facts and quality-package cases. Every test carries a qa-trace header and at
+least one assertion that encodes the capability's policy; skeletons compile and run, full tests assert behaviour."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from plugins._sdk.conventions import Identity, PytestConventions
+
+SAMPLE_BY_NAME = [(re.compile(r"email", re.IGNORECASE), '"user@example.test"'), (re.compile(r"password|secret", re.IGNORECASE), '"pw-x"'),
+                  (re.compile(r"amount|cents|price|total|quantity|count", re.IGNORECASE), "1000"), (re.compile(r"_id$|^id$", re.IGNORECASE), '"c1"'),
+                  (re.compile(r"status", re.IGNORECASE), '"new"'), (re.compile(r"name|title", re.IGNORECASE), '"x"'), (re.compile(r"url", re.IGNORECASE), '"https://example.test"')]
+SAMPLE_BY_TYPE = {"str": '"x"', "int": "1", "float": "1.0", "bool": "True", "list": "[]", "dict": "{}", "datetime": '"2026-01-01T00:00:00Z"'}
+CREDENTIAL_FIELD = re.compile(r"password|passwd|secret|otp|credential|api_key|token", re.IGNORECASE)
+WRONG_BY_TYPE = {"str": "123", "int": '"not-a-number"', "float": '"nan?"', "bool": '"maybe"'}
+
+
+def sample_value(name: str, type_: str) -> str:
+    for rx, v in SAMPLE_BY_NAME:
+        if rx.search(name):
+            if type_.startswith("int") and not v.strip('"').isdigit():
+                return "1"
+            if type_.startswith("str") and not v.startswith('"'):
+                return '"x"'
+            return v
+    base = type_.replace(" | None", "").split("[", 1)[0]
+    return SAMPLE_BY_TYPE.get(base, '"x"')
+
+
+def sample_payload(model: dict[str, Any] | None) -> str:
+    if not model:
+        return "{}"
+    items = [f'"{f}": {sample_value(f, model["field_types"].get(f, "str"))}' for f in model["fields"] if model.get("field_required", {}).get(f, True)]
+    return "{" + ", ".join(items) + "}"
+
+
+def invalid_payload(model: dict[str, Any] | None) -> str:
+    if not model or not model["fields"]:
+        return '{"unexpected": "value"}'
+    f = model["fields"][0]
+    t = model["field_types"].get(f, "str").replace(" | None", "").split("[", 1)[0]
+    return "{" + f'"{f}": {WRONG_BY_TYPE.get(t, "None")}' + "}"
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")[:60]
+
+
+def _headers(ident: Identity | None) -> str:
+    return f", headers={ident.fixture}" if ident else ""
+
+
+def _fixtures(*idents: Identity | None, client: str) -> str:
+    names = [client] + [i.fixture for i in idents if i]
+    seen: list[str] = []
+    for n in names:
+        if n not in seen:
+            seen.append(n)
+    return ", ".join(seen)
+
+
+def _fill_path(path: str, params: list[str]) -> str:
+    out = path
+    for p in params:
+        out = out.replace("{" + p + "}", "{" + slug(p) + "}")
+    return out
+
+
+def _creator_for(ep: dict[str, Any], endpoints: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A POST on the collection prefix of `ep` whose response carries an id (used to obtain a real path parameter)."""
+    path = ep["path"]
+    prefix = path.split("/{", 1)[0]
+    for other in endpoints:
+        if other["method"] == "POST" and other["path"] == prefix and other.get("body_model"):
+            return other
+    return None
+
+
+def _seeder_for(ep: dict[str, Any], endpoints: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A tenant-scoped POST (no path params, JSON body) that writes one of the tables `ep` reads: used to arrange rows per tenant."""
+    # the resource this endpoint serves = tables nearest to its handler; tables touched by shared dependencies (sessions, users) are not it
+    reads = set(ep.get("primary_tables") or ep.get("tables_read") or [])
+    if not reads:
+        return None
+    cands = [o for o in endpoints if o["method"] == "POST" and not o.get("path_params") and o.get("body_model") and o.get("tenant_scoped")
+             and reads & set(o.get("tables_written") or [])]
+    # prefer open endpoints (no role restriction), then the one touching the fewest tables (most direct writer)
+    cands.sort(key=lambda o: (bool(o.get("roles")), len(o.get("tables_written") or [])))
+    return cands[0] if cands else None
+
+
+GenOut = tuple[str, str, dict[str, Any]]
+
+
+def gen_case(case: dict[str, Any], ep: dict[str, Any], endpoints: list[dict[str, Any]], conv: PytestConventions, mode: str) -> GenOut | list[GenOut] | None:
+    """Returns (test function name, source, meta), a list of them when one case yields several tests, or None when no template applies."""
+    client = conv.client_fixture or "client"
+    cap = case["capability_id"]
+    priv = conv.most_privileged()
+    method, path, params = ep["method"].lower(), ep["path"], ep.get("path_params", [])
+    body = ep.get("body_model")
+    name_base = f"{method}_{slug(path) or 'root'}"
+    trace = f"# qa-trace: case={case['id']} capability={cap} nodes={ep['id']}"
+    meta = {"case_id": case["id"], "capability_id": cap, "node_ids": [ep["id"]], "policy": cap in POLICY_CAPS}
+    setup = ""
+    filled = _fill_path(path, params)
+    creator = _creator_for(ep, endpoints) if params else None
+    if params:
+        if creator and priv:
+            setup = (f"    created = {client}.post(\"{creator['path']}\", json={sample_payload(creator['body_model'])}{_headers(priv)})\n"
+                     f"    assert created.status_code in (200, 201), created.text\n"
+                     f"    {slug(params[0])} = created.json()[\"id\"]\n")
+            for p in params[1:]:
+                setup += f"    {slug(p)} = {sample_value(p, 'str')}\n"
+        else:
+            for p in params:
+                setup += f"    {slug(p)} = {sample_value(p, 'str')}  # TODO: replace with a fixture-created {p}\n"
+    call = f"{client}.{method}(f\"{filled}\"" if params else f"{client}.{method}(\"{path}\""
+    body_arg = f", json={sample_payload(body)}" if body and method in ("post", "put", "patch") else ""
+
+    if cap in ("tenant_isolation", "multi_tenant_data"):
+        pair = conv.two_tenants()
+        if not pair or not ep.get("tenant_scoped") or method != "get" or params:
+            return None
+        a, b = pair
+        fn = f"test_{name_base}_tenant_isolation"
+        seeder = _seeder_for(ep, endpoints)
+        arrange = ""
+        if seeder is not None:
+            payload = sample_payload(seeder["body_model"])
+            arrange = (f"    # arrange: one row per tenant via {seeder['method']} {seeder['path']} (writes {', '.join(seeder['tables_written'])})\n"
+                       f"    for hdrs in ({a.fixture}, {b.fixture}):\n"
+                       f"        seeded = {client}.post(\"{seeder['path']}\", json={payload}, headers=hdrs)\n"
+                       f"        assert seeded.status_code in (200, 201), f\"arrange failed: {{seeded.status_code}} {{seeded.text[:200]}}\"\n")
+            meta["arranged_via"] = seeder["id"]
+        src = f'''{trace}
+def {fn}({_fixtures(a, b, client=client)}):
+    """Two tenants must never see each other's rows (cross-tenant leak check)."""
+{arrange}    ra = {client}.get("{path}", headers={a.fixture})
+    rb = {client}.get("{path}", headers={b.fixture})
+    assert ra.status_code == 200 and rb.status_code == 200, (ra.text, rb.text)
+    rows_a, rows_b = _rows(ra), _rows(rb)
+    assert rows_a is not None and rows_b is not None, "response is neither JSON nor CSV"
+    assert rows_a or rows_b, "no rows for either tenant: isolation check would be vacuous (seed data or arrange step missing)"
+    assert not (rows_a & rows_b), f"rows visible to both tenants: {{sorted(rows_a & rows_b)[:3]}}"
+    assert ra.text != rb.text or not rows_a, "identical export for two tenants"
+'''
+        header = ep.get("tenant_header")
+        if not header:
+            return fn, src, meta
+        fn2 = f"test_{name_base}_refuses_foreign_tenant_header"
+        src2 = f'''{trace}
+def {fn2}({_fixtures(a, client=client)}):
+    """The product selects tenants with `{header}`: a value that is not the caller's own tenant must be refused, never served."""
+    r = {client}.get("{path}", headers={{**{a.fixture}, "{header}": "tenant-not-mine-7f3a"}})
+    assert r.status_code in (400, 403, 404), f"foreign {header} accepted: {{r.status_code}} {{r.text[:200]}}"
+'''
+        return [(fn, src, meta), (fn2, src2, {**meta, "policy": True})]
+    if cap == "authentication":
+        if not ep.get("authenticated"):
+            return None
+        fn = f"test_{name_base}_requires_authentication"
+        src = f'''{trace}
+def test_{name_base}_requires_authentication({client}):
+    r = {call}{body_arg})
+    assert r.status_code in (401, 403), f"unauthenticated request accepted: {{r.status_code}}"
+'''
+        return fn, src.replace(f"def test_{name_base}_requires_authentication({client}):", f"def {fn}({_fixtures(client=client)}):") if setup else src, meta
+    if cap == "authorization":
+        roles = ep.get("roles") or []
+        weaker = conv.with_role_not_in(roles) if roles else None
+        if not roles or weaker is None:
+            return None
+        fn = f"test_{name_base}_forbids_role_{weaker.role}"
+        setup_w = setup.replace(_headers(priv), _headers(weaker)) if setup else ""
+        src = f'''{trace}
+def {fn}({_fixtures(weaker, client=client)}):
+    """Roles allowed: {', '.join(roles)}; a {weaker.role} must be refused."""
+{setup_w}    r = {call}{body_arg}, headers={weaker.fixture})
+    assert r.status_code == 403, f"role {weaker.role} was not refused: {{r.status_code}} {{r.text[:200]}}"
+'''
+        return fn, src, meta
+    if cap in ("negative", "boundary", "fuzz"):
+        if method not in ("post", "put", "patch") or not body:
+            return None
+        fn = f"test_{name_base}_rejects_invalid_payload"
+        src = f'''{trace}
+def {fn}({_fixtures(priv, client=client)}):
+{setup}    r = {call}, json={invalid_payload(body)}{_headers(priv)})
+    assert r.status_code in (400, 422), f"invalid payload accepted: {{r.status_code}}"
+    r2 = {call}, json={{}}{_headers(priv)})
+    assert r2.status_code in (400, 422), f"empty payload accepted: {{r2.status_code}}"
+'''
+        return fn, src, meta
+    if cap in ("contract", "api_consumer_impact", "backward_compatibility"):
+        fields = ep.get("response_fields") or []
+        if method != "get" or not fields:
+            return None
+        fn = f"test_{name_base}_response_contract"
+        src = f'''{trace}
+def {fn}({_fixtures(priv, client=client)}):
+    """Fields consumed by clients must stay present: {', '.join(fields)}."""
+{setup}    r = {call}{_headers(priv)})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    items = data.get("items") if isinstance(data, dict) and "items" in data else (data if isinstance(data, list) else [data])
+    expected = {set(fields)!r}
+    for item in items[:5]:
+        missing = expected - set(item)
+        assert not missing, f"contract fields missing from response: {{sorted(missing)}}"
+'''
+        return fn, src, meta
+    if cap == "feature_flag_states":
+        flags = [n.split(":", 1)[1] for n in case.get("node_ids", []) if n.startswith("flag:")]
+        mod = case.get("flag_module")
+        if not flags or not mod:
+            return None
+        fn = f"test_{name_base}_under_flag_states"
+        src = f'''{trace}
+@pytest.mark.parametrize("state", [True, False])
+def {fn}({_fixtures(priv, client=client)}, monkeypatch, state):
+    """Both states of {', '.join(flags)} must keep the endpoint healthy."""
+    import {mod} as flags_module
+{setup}    for flag in {flags!r}:
+        monkeypatch.setitem(flags_module.DEFAULTS, flag, state)
+    r = {call}{body_arg}{_headers(priv)})
+    assert r.status_code < 500, f"flag state {{state}} broke the endpoint: {{r.status_code}} {{r.text[:200]}}"
+    assert r.status_code in (200, 201, 204, 404, 422), r.status_code
+'''
+        return fn, src, meta
+    # a public credential endpoint cannot have a synthesized happy path (no known credentials): assert that bad credentials are refused instead
+    if method == "post" and body and not ep.get("authenticated") and any(CREDENTIAL_FIELD.search(f) for f in body["fields"]):
+        fn = f"test_{name_base}_rejects_bad_credentials"
+        src = f'''{trace}
+def {fn}({client}):
+    """Credential endpoint: unknown credentials must be refused, never accepted or crash."""
+    r = {call}, json={sample_payload(body)})
+    assert r.status_code in (400, 401, 403, 422), f"bad credentials were not refused: {{r.status_code}} {{r.text[:200]}}"
+'''
+        return fn, src, {**meta, "policy": True}
+    # default: happy path (api / smoke / regression / unit / integration / idempotency ...)
+    fn = f"test_{name_base}_{slug(cap)}"
+    idem = ""
+    if cap == "idempotency" and method in ("post", "put"):
+        idem = f'''    r_again = {call}{body_arg}{_headers(priv)})
+    assert r_again.status_code in (200, 201, 204, 409), f"repeat request failed unexpectedly: {{r_again.status_code}}"
+'''
+    unresolved = [p for p in (params if not (creator and priv) else params[1:])]
+    if unresolved:
+        # a path parameter we could not obtain from a creator endpoint: only server errors are asserted, and the test says so
+        meta["unresolved_params"] = unresolved
+        src = f'''{trace}
+def {fn}({_fixtures(priv, client=client)}):
+    """Path parameter(s) {', '.join(unresolved)} are placeholders: this asserts the endpoint handles them without a server error. Refine with fixture data."""
+{setup}    r = {call}{body_arg}{_headers(priv)})
+    assert r.status_code < 500, f"server error for placeholder path parameters: {{r.status_code}} {{r.text[:200]}}"
+'''
+        return fn, src, meta
+    expected = "(200, 201, 204)" if mode == "full" else "(200, 201, 204, 404)"
+    src = f'''{trace}
+def {fn}({_fixtures(priv, client=client)}):
+{setup}    r = {call}{body_arg}{_headers(priv)})
+    assert r.status_code in {expected}, f"unexpected status {{r.status_code}}: {{r.text[:200]}}"
+    assert r.status_code != 500
+{idem}'''
+    return fn, src, meta
+
+
+POLICY_CAPS = {"tenant_isolation", "multi_tenant_data", "authentication", "authorization", "negative", "boundary", "contract", "api_consumer_impact",
+               "backward_compatibility", "feature_flag_states", "idempotency"}
+
+HELPERS = '''
+def _rows(response):
+    """Rows of a JSON list / page or a CSV body, as a set of hashable row representations."""
+    ctype = response.headers.get("content-type", "")
+    if "json" in ctype:
+        data = response.json()
+        items = data.get("items", []) if isinstance(data, dict) else data
+        return {repr(sorted(i.items())) if isinstance(i, dict) else repr(i) for i in items}
+    lines = [ln for ln in response.text.splitlines() if ln.strip()]
+    return set(lines[1:]) if lines else set()
+'''
+
+
+def render_file(sources: list[str], conv: PytestConventions, needs_pytest: bool) -> str:
+    head = ['"""Generated by qa-agents (pytest plugin). Review before merging; every test states the capability it protects."""',
+            "from __future__ import annotations", ""]
+    if needs_pytest:
+        head.append("import pytest")
+        head.append("")
+    body = "\n".join(head) + HELPERS + "\n\n" + "\n\n".join(s.rstrip() + "\n" for s in sources)
+    return body

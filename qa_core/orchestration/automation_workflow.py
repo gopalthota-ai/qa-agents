@@ -1,0 +1,497 @@
+"""Automation & regression execution (Phase 3): quality package -> plugin bundles -> validate -> dry-run -> execute in the
+kernel -> normalize -> classify -> bounded repair -> verify -> defects -> TestEdits -> gates -> release assessment."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from agents import roles
+from agents.base import AgentContext, digest
+from execution.classifier import classify, classify_with_model
+from execution.defects import draft_defects, render_defect
+from execution.edits import EditStore
+from execution.repair import check_repair
+from execution.verifier import verify
+from intelligence.graph.model import EdgeType, NodeType, Snapshot
+from intelligence.impact import impact
+from intelligence.service import IntelligenceService
+from plugins._sdk import Bundle, docker_available, get_plugin
+from qa_core.kernel import build_kernel
+from qa_core.policy_engine import decide, evaluate, load_policies
+from qa_core.profiles import get_profile
+from qa_core.schemas import (
+    Budget,
+    BundleRecord,
+    ExecutionReport,
+    ExecutionResult,
+    FailureClass,
+    JobStatus,
+    QualityPackage,
+    RepairAttempt,
+    StepStatus,
+    TestEdit,
+    TestEditKind,
+)
+from qa_core.security.redact import redact
+
+DEFAULT_PLUGINS = ["pytest", "vitest", "playwright", "k6"]
+
+
+@dataclass
+class AutomationOptions:
+    environment_id: str = "local-dev"
+    profile: str = "standard"
+    mode: str = "skeleton"            # skeleton | full
+    plugins: list[str] = field(default_factory=lambda: list(DEFAULT_PLUGINS))
+    include_regression: bool = True
+    repair: bool = True
+    max_repairs: int = 2
+    execute: bool = True              # False -> generate/validate/dry-run only
+    playwright_execute: bool = False  # large image; opt in
+    k6_execute: bool = False
+    full_suite: bool = False          # run every existing test instead of the regression selection (calibration / benchmarks)
+
+
+# -- plan construction from the graph ---------------------------------------------------------------
+def _model_dict(store, snap: Snapshot, name: str | None) -> dict[str, Any] | None:
+    if not name:
+        return None
+    short = str(name).replace("list[", "").rstrip("]").split(".")[-1].split("|")[0].strip()
+    for n in store.nodes(snap.id, type=NodeType.SYMBOL):
+        if n.name == short and n.attrs.get("kind") == "class":
+            return {"name": short, "fields": n.attrs.get("fields", []), "field_types": n.attrs.get("field_types", {}), "field_required": n.attrs.get("field_required", {})}
+    return None
+
+
+def _table_access(store, snap: Snapshot, endpoint_id: str, out_adj: dict[str, list[Any]], depth: int = 3) -> tuple[dict[str, int], dict[str, int]]:
+    """Tables a request to this endpoint reads/writes with the hop distance from the handler (CALLS edges, up to `depth`).
+    Distance separates the resource an endpoint serves (depth 0-1) from tables touched by shared dependencies such as auth."""
+    handlers = [e.dst for e in out_adj.get(endpoint_id, []) if e.type == EdgeType.ROUTES_TO]
+    seen: set[str] = set()
+    frontier = list(handlers)
+    reads: dict[str, int] = {}
+    writes: dict[str, int] = {}
+    for d in range(depth + 1):
+        nxt: list[str] = []
+        for sid in frontier:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            for e in out_adj.get(sid, []):
+                if e.type == EdgeType.READS and e.dst.startswith("table:"):
+                    reads[e.dst[6:]] = min(d, reads.get(e.dst[6:], d))
+                elif e.type == EdgeType.WRITES and e.dst.startswith("table:"):
+                    writes[e.dst[6:]] = min(d, writes.get(e.dst[6:], d))
+                elif e.type == EdgeType.CALLS and e.dst.startswith("symbol:"):
+                    nxt.append(e.dst)
+        frontier = nxt
+    return reads, writes
+
+
+TENANT_HEADER_RE = re.compile(r"tenant|org(anization)?_id|account_id|workspace_id", re.IGNORECASE)
+
+
+def tenant_header(store, snap: Snapshot) -> str | None:
+    """The HTTP header the product uses to select a tenant, if any function reads one (e.g. `x_tenant_id: str = Header(...)`).
+    A product-wide convention: tenant-scoped endpoints must refuse a value that is not the caller's own tenant."""
+    for n in store.nodes(snap.id, type=NodeType.SYMBOL):
+        for h in n.attrs.get("header_params") or []:
+            if TENANT_HEADER_RE.search(h):
+                return "-".join(part.capitalize() for part in h.replace("-", "_").split("_"))
+    return None
+
+
+def endpoint_dicts(store, snap: Snapshot, ids: list[str]) -> list[dict[str, Any]]:
+    out = []
+    out_adj, _ = store.adjacency(snap.id, types={EdgeType.ROUTES_TO, EdgeType.CALLS, EdgeType.READS, EdgeType.WRITES})
+    t_header = tenant_header(store, snap)
+    for eid in ids:
+        n = store.node(snap.id, eid)
+        if n is None or n.type != NodeType.ENDPOINT:
+            continue
+        body = next(iter(n.attrs.get("body_params", {}).values()), None)
+        rm = _model_dict(store, snap, n.attrs.get("response_model"))
+        reads, writes = _table_access(store, snap, n.id, out_adj)
+        depths = {**reads, **{t: min(d, reads.get(t, d)) for t, d in writes.items()}}
+        nearest = min(depths.values(), default=None)
+        out.append({"id": n.id, "method": n.attrs["method"], "path": n.attrs["path"], "authenticated": bool(n.attrs.get("authenticated")),
+                    "tenant_scoped": bool(n.attrs.get("tenant_scoped")), "roles": n.attrs.get("roles") or [], "path_params": n.attrs.get("path_params") or [],
+                    "body_model": _model_dict(store, snap, body), "response_fields": (rm or {}).get("fields", []), "handler": n.attrs.get("handler"),
+                    "tables_read": sorted(reads, key=lambda t: (reads[t], t)), "tables_written": sorted(writes, key=lambda t: (writes[t], t)),
+                    "primary_tables": sorted(t for t, d in depths.items() if d == nearest),
+                    "tenant_header": t_header if n.attrs.get("tenant_scoped") else None})
+    return out
+
+
+def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, repo_root: Path, audit=None) -> dict[str, Any]:
+    store = svc.store
+    all_eps = [n.id for n in store.nodes(snap.id, type=NodeType.ENDPOINT)]
+    case_eps = {n for c in pkg.test_cases for n in c.trace.node_ids if n.startswith("endpoint:")}
+    imp_eps = set(pkg.impact_summary.get("endpoints", []))
+    endpoints = endpoint_dicts(store, snap, sorted(case_eps | imp_eps | set(all_eps)))
+    flag_mods = {n.id: n.attrs.get("defined_in") for n in store.nodes(snap.id, type=NodeType.FLAG)}
+    cases = []
+    for c in pkg.test_cases:
+        flags = [n for n in c.trace.node_ids if n.startswith("flag:")]
+        cases.append({"id": c.id, "title": c.title, "capability_id": c.capability_id, "node_ids": list(c.trace.node_ids), "steps": c.steps, "expected": c.expected,
+                      "flag_module": next((flag_mods.get(f) for f in flags if flag_mods.get(f)), None), "automation_target": c.automation_target})
+    # TS symbols impacted or changed
+    ts_ids = [s for s in pkg.impact_summary.get("impacted", []) if s.startswith("symbol:") and re.search(r"\.(ts|tsx|js|jsx):", s)]
+    ts_symbols = []
+    for sid in ts_ids:
+        n = store.node(snap.id, sid)
+        if n is None or n.attrs.get("kind") in ("test",):
+            continue
+        case = next((c for c in cases if sid in c["node_ids"]), None)
+        ts_symbols.append({"id": n.id, "path": n.path, "name": n.name, "exported": bool(n.attrs.get("exported", True)), "kind": n.attrs.get("kind", "function"),
+                           "case_id": case["id"] if case else None, "capability_id": case["capability_id"] if case else "unit"})
+    ui_routes = [{"id": n.id, "path": n.attrs.get("route") or n.attrs.get("path") or "/", "name": n.name} for n in store.nodes(snap.id, type=NodeType.COMPONENT)
+                 if n.attrs.get("route")]
+    cohorts = [{"id": a.cohort_id, "concurrent_users": None, "risk": a.risk} for a in pkg.cohorts.affected]
+    # regression selection per plugin
+    sel_py, sel_ts = [], []
+    for tid in pkg.regression.selected:
+        raw = tid.split(":", 1)[1] if tid.startswith("test:") else tid
+        path = raw.split("::", 1)[0]
+        if path.endswith(".py"):
+            sel_py.append(raw)
+        elif re.search(r"\.(test|spec)\.(ts|tsx|js|jsx)$", path) and path not in sel_ts:
+            sel_ts.append(path)
+    return {"product_id": pkg.product_id, "repo_root": str(repo_root), "endpoints": endpoints, "cases": cases, "ts_symbols": ts_symbols, "ui_routes": ui_routes,
+            "cohorts": cohorts, "selection": {"pytest": sel_py, "vitest": sel_ts}, "audit": audit, "head_sha": pkg.changeset.head_sha,
+            "changed_symbols": [s.node_id for s in pkg.changeset.symbols], "known_paths": [e["path"] for e in endpoints]}
+
+
+def full_selection(store, snap: Snapshot) -> dict[str, list[str]]:
+    """Every existing test file per plugin: the calibration run that measures what the regression selection missed."""
+    py, ts = set(), set()
+    for n in store.nodes(snap.id, type=NodeType.TEST):
+        if not n.path:
+            continue
+        if n.path.endswith(".py"):
+            py.add(n.path)
+        elif re.search(r"\.(test|spec)\.(ts|tsx|js|jsx)$", n.path):
+            ts.add(n.path)
+    return {"pytest": sorted(py), "vitest": sorted(ts)}
+
+
+# -- execution ------------------------------------------------------------------------------------------
+def _test_id_candidates(meta_tests: dict[str, dict], result_id: str) -> dict | None:
+    if result_id in meta_tests:
+        return meta_tests[result_id]
+    tail = result_id.split("::", 1)[-1]
+    for k, v in meta_tests.items():
+        if k.endswith("::" + tail) or k.split("::", 1)[-1] == tail:
+            return v
+    return None
+
+
+def _file_for_test(bundle: Bundle, test_id: str) -> str | None:
+    path = test_id.split(":", 1)[-1].split("::", 1)[0]
+    for p in bundle.files:
+        if p == path or p.endswith(path) or path.endswith(p):
+            return p
+    return None
+
+
+def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: AutomationOptions, gateway=None, progress=None) -> ExecutionReport:
+    log = progress or (lambda _m: None)
+    prof = get_profile(opts.profile)
+    repo_root = svc.repo_root(pkg.product_id)
+    snap = svc.store.snapshot(pkg.changeset.head_snapshot_id) if pkg.changeset.head_snapshot_id else svc.latest(pkg.product_id)
+    kernel = build_kernel(svc.workspace / "kernel")
+    env = kernel.ctx.environments.get(opts.environment_id)
+    edits = EditStore(svc.workspace)
+    report = ExecutionReport(product_id=pkg.product_id, package_run_id=pkg.run_id, environment_id=env.id, profile=prof.name, mode=opts.mode)
+    plan = build_plan(svc, pkg, snap, repo_root, audit=kernel.ctx.audit)
+    if opts.full_suite:
+        plan["selection"] = full_selection(svc.store, snap)
+        report.notes.append("full suite: regression selection replaced by every existing test (calibration run)")
+    elif not opts.include_regression:
+        plan["selection"] = {k: [] for k in plan["selection"]}
+    budget = Budget(profile=prof.name, token_budget=prof.token_budget, wallclock_budget_s=prof.wallclock_s)
+    ctx = AgentContext(gateway=gateway, profile=prof, product=svc.profile(pkg.product_id), store=svc.store, snap=snap, budget=budget,
+                       known_nodes={n.id for n in svc.store.nodes(snap.id)}, workspace=pkg.product_id)
+    seeds = [s for s in pkg.changeset.seeds if svc.store.node(snap.id, s)]
+    imp = impact(svc.store, snap.id, seeds) if seeds else None
+    digest_text = digest(svc.store, snap, pkg.changeset, imp) if imp else ""
+    docker = docker_available()
+    if not docker and opts.execute:
+        report.notes.append("docker unavailable: generated and validated only; nothing executed (NOT_RUN)")
+    all_results: list[ExecutionResult] = []
+    cap_of_job: dict[str, list[str]] = {}
+    cap_of_result: dict[str, list[str]] = {}
+    test_meta: dict[str, dict] = {}
+    generated_files = validated_files = 0
+    for pid in opts.plugins:
+        plugin = get_plugin(pid)
+        det = plugin.discover(repo_root)
+        plan_p = {**plan, "selection": plan["selection"].get(pid, [])}
+        bundle = plugin.generate(plan_p, det.conventions, opts.mode)
+        rec = BundleRecord(plugin_id=pid, mode=opts.mode, files=sorted(bundle.files), case_ids=sorted({m.get("case_id") for m in bundle.tests.values() if m.get("case_id")}),
+                           capability_ids=sorted({m["capability_id"] for m in bundle.tests.values()}), validation_ok=False)
+        report.bundles.append(rec)
+        if not bundle.files and not bundle.selection:
+            rec.skipped_reason = "nothing to generate or select" + (f" ({'; '.join(bundle.notes[:2])})" if bundle.notes else "")
+            if not det.present:
+                rec.skipped_reason = f"{pid} not present in repository; " + rec.skipped_reason
+            continue
+        if pid in ("playwright", "k6") and not det.present and not (pid == "playwright" and plan["ui_routes"]):
+            # no project of that kind and nothing UI-shaped: keep the generated plan as an artifact, do not execute
+            rec.validation_ok = plugin.validate(bundle).ok
+            rec.skipped_reason = f"{pid}: no project in repository; bundle kept as planning artifact (execution opt-in)"
+            _propose_edits(edits, pkg, bundle, pid, report, validation_ok=rec.validation_ok)
+            continue
+        # LLM authoring for cases without a template (full mode only)
+        if opts.mode == "full" and gateway is not None and pid == "pytest":
+            _llm_author(ctx, digest_text, plan_p, bundle, det.conventions, report)
+        generated_files += len(bundle.files)
+        v = plugin.validate(bundle)
+        rec.validation_ok, rec.validation_messages = v.ok, v.messages[:20]
+        if v.ok:
+            validated_files += len(bundle.files)
+        dr = plugin.dry_run(bundle, env)
+        rec.dry_run_ok, rec.dry_run_messages = dr.ok, dr.messages[:10]
+        test_meta.update(bundle.tests)
+        if not v.ok:
+            report.notes.append(f"{pid}: validation failed; not executed")
+            _propose_edits(edits, pkg, bundle, pid, report, validation_ok=False)
+            continue
+        if not opts.execute or not docker or (pid == "playwright" and not opts.playwright_execute) or (pid == "k6" and not opts.k6_execute):
+            rec.skipped_reason = rec.skipped_reason or ("execution disabled" if not opts.execute else ("docker unavailable" if not docker else f"{pid} execution is opt-in"))
+            _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True)
+            continue
+        log(f"{pid}: preparing image")
+        prep = plugin.prepare(env, plan_p)
+        if not prep.ok:
+            rec.skipped_reason = f"prepare failed: {'; '.join(prep.messages)[:300]}"
+            report.notes.append(f"{pid}: {rec.skipped_reason}")
+            continue
+        results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan, log, harness_only=(pid == "playwright" and not env.base_url))
+        rec.job_id, rec.job_status = job.id, job.status.value
+        man = kernel.ctx.evidence.manifest(job.id)
+        rec.manifest_attested = bool(man and man.attestation)
+        cap_of_job[job.id] = list(job.capability_ids)
+        # classify, repair (bounded), verify
+        results = _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job, ctx, digest_text, opts, report, test_meta, cap_of_job, log)
+        for r in results:
+            meta = _test_id_candidates(bundle.tests, r.test_id)
+            cap_of_result[r.test_id] = [meta["capability_id"]] if meta else ["regression"]
+        all_results += results
+        _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True, results=results)
+    # verifier verdict onto results for the gate evaluation
+    report.results = all_results
+    # defects
+    authors = _authors(svc, snap, pkg)
+    report.defects = draft_defects(pkg.product_id, all_results, report.classifications, test_meta, plan["changed_symbols"], svc.store, snap, authors)
+    # gates with real evidence
+    ps = load_policies()
+    trusted = {kernel.ctx.runner_identity.identity: kernel.ctx.runner_identity.public_key}
+    report.gates = evaluate(ps, matrix=pkg.applicability, results=all_results, store=kernel.ctx.evidence, trusted_keys=trusted, candidate_build=plan["head_sha"],
+                            capability_of_job=cap_of_job, capability_of_result=cap_of_result)
+    report.release = decide(ps, report.gates, pkg.run_id, plan["head_sha"])
+    unknown = [c for c in report.classifications if c.failure_class == FailureClass.UNKNOWN]
+    if unknown and report.release.decision == "RELEASE":
+        # an unexplained failure is never silently a pass: it holds the release until a human classifies it
+        report.release.decision = "HOLD"
+        report.release.required_actions.append(f"review {len(unknown)} unclassified failure(s): " + ", ".join(c.test_id.split("::")[-1] for c in unknown[:5]))
+    executed = [r for r in all_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]
+    gen_results = [r for r in all_results if _test_id_candidates(test_meta, r.test_id) is not None]
+    report.metrics = {"generated_files": generated_files, "validated_files": validated_files, "compile_rate": round(validated_files / generated_files, 3) if generated_files else None,
+                      "generated_tests": len(test_meta), "generated_executed": len([r for r in gen_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]),
+                      "execution_rate": round(len([r for r in gen_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]) / len(test_meta), 3) if test_meta else None,
+                      "results": len(all_results), "passed": len([r for r in all_results if r.status == StepStatus.PASS]), "failed": len([r for r in all_results if r.status == StepStatus.FAIL]),
+                      "errors": len([r for r in all_results if r.status == StepStatus.ERROR]), "verified": len([v for v in report.verifier if v.verdict == "VERIFIED"]),
+                      "contradicted": len([v for v in report.verifier if v.verdict == "CONTRADICTED"]),
+                      "classes": {k.value: len([c for c in report.classifications if c.failure_class == k]) for k in FailureClass if any(c.failure_class == k for c in report.classifications)},
+                      "repairs_blocked": len([r for r in report.repairs if not r.accepted]), "defects": len(report.defects), "llm_calls": ctx.budget.calls,
+                      "executed_total": len(executed)}
+    report.notes += [f"skipped: {s}" for s in ctx.budget.skipped[:10]]
+    return report
+
+
+def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root: Path, plan: dict, log, harness_only: bool = False):
+    kwargs: dict[str, Any] = {"repo_root": repo_root}
+    if plugin.meta.id == "playwright":
+        kwargs["harness_only"] = harness_only
+    job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
+    job.application_build_digest = plan["head_sha"]
+    job.repository_commits = {str(repo_root.name): plan["head_sha"] or ""}
+    job.test_version_sha = plan["head_sha"]
+    kernel.submit(job)
+    if job.status != JobStatus.AUTHORIZED:
+        log(f"{plugin.meta.id}: job rejected: {job.status_reason}")
+        return [ExecutionResult(job_id=job.id, test_id=f"{plugin.meta.id}:session", status=StepStatus.ERROR, message=f"rejected: {job.status_reason}")], job
+    log(f"{plugin.meta.id}: running {len(bundle.tests)} generated + {len(bundle.selection)} selected tests in {env.id} (docker)")
+    kernel.run(job.id, "docker", plugin.meta.version)
+    evs = kernel.ctx.evidence.for_job(job.id)
+    results = plugin.normalize(job, evs, kernel.ctx.evidence.read)
+    for r in results:
+        r.message = redact(r.message)
+    return results, job
+
+
+def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job, ctx, digest_text, opts, report, test_meta, cap_of_job, log):
+    evs = kernel.ctx.evidence.for_job(job.id)
+    read = kernel.ctx.evidence.read
+    stderr = next((read(e).decode(errors="replace") for e in evs if e.labels.get("stream") == "stderr"), "")
+    exit_code = None
+    exit_ev = next((e for e in evs if e.labels.get("file") == "exit.txt"), None)
+    if exit_ev:
+        try:
+            exit_code = int(read(exit_ev).decode().strip())
+        except ValueError:
+            exit_code = None
+    final: list[ExecutionResult] = []
+    for r in results:
+        meta = _test_id_candidates(bundle.tests, r.test_id)
+        generated = meta is not None
+        src_path = _file_for_test(bundle, r.test_id) if generated else None
+        source = bundle.files.get(src_path) if src_path else None
+        c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "")
+        if c.failure_class == FailureClass.UNKNOWN and r.status != StepStatus.PASS:
+            c = classify_with_model(ctx, c, r, source)
+        if r.status != StepStatus.PASS:
+            report.classifications.append(c)
+        # bounded repair for test defects in generated files
+        if c.failure_class == FailureClass.TEST_DEFECT and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
+            r, repaired = _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, r, src_path, source, ctx, digest_text, opts, report, cap_of_job, log)
+            if repaired:
+                evs = kernel.ctx.evidence.for_job(r.job_id)
+                source = bundle.files.get(src_path)
+        v = verify(r, evs, read, source)
+        r.verifier_verdict = v.verdict
+        report.verifier.append(v)
+        final.append(r)
+    return final
+
+
+def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_path, source, ctx, digest_text, opts, report, cap_of_job, log):
+    case = {"id": result.test_id, "path": src_path, "failure_class": "TEST_DEFECT"}
+    current = source
+    for i in range(1, opts.max_repairs + 1):
+        out = roles.automation_engineer(ctx, digest_text, case, current, {"plugin": plugin.meta.id}, "python" if src_path.endswith(".py") else "typescript",
+                                        plan["known_paths"], failure=result.message)
+        if out is None:
+            report.repairs.append(RepairAttempt(test_id=result.test_id, iteration=i, proposed_by="llm", accepted=False, blocked_reasons=["no proposal"], outcome="NOT_RUN"))
+            return result, False
+        chk = check_repair(src_path, current, out.content)
+        if not chk.ok:
+            report.repairs.append(RepairAttempt(test_id=result.test_id, iteration=i, proposed_by="llm", accepted=False, blocked_reasons=chk.reasons, outcome="NOT_RUN"))
+            log(f"repair {i} for {result.test_id} blocked: {chk.reasons}")
+            continue
+        trial = Bundle(files={**bundle.files, src_path: out.content}, mode=bundle.mode, tests=bundle.tests, selection=[])
+        if not plugin.validate(trial).ok:
+            report.repairs.append(RepairAttempt(test_id=result.test_id, iteration=i, proposed_by="llm", accepted=False, blocked_reasons=["repaired file fails validation"], outcome="NOT_RUN"))
+            continue
+        bundle.files[src_path] = out.content
+        current = out.content
+        results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan, log)
+        cap_of_job[job.id] = list(job.capability_ids)
+        again = next((r for r in results if r.test_id == result.test_id), None)
+        outcome = again.status.value if again else "NOT_RUN"
+        report.repairs.append(RepairAttempt(test_id=result.test_id, iteration=i, proposed_by="llm", accepted=True, outcome=outcome))
+        if again is not None:
+            result = again
+            if again.status == StepStatus.PASS:
+                return result, True
+    return result, True
+
+
+def _llm_author(ctx, digest_text, plan_p, bundle: Bundle, conventions, report):
+    """Cases that no template covered get one model-authored file each (validated like any other)."""
+    untemplated = [c for c in plan_p["cases"] if not any(m.get("case_id") == c["id"] for m in bundle.tests.values())][:5]
+    for c in untemplated:
+        out = roles.automation_engineer(ctx, digest_text, c, None, conventions, "python", plan_p["known_paths"])
+        if out is None:
+            continue
+        path = out.path if out.path.endswith(".py") and ".." not in out.path else f"tests/qa_generated/test_llm_{re.sub(r'[^a-z0-9]+', '_', c['id'].lower())}.py"
+        bundle.files[path] = out.content
+        for m in re.finditer(r"^def (test\w+)", out.content, re.MULTILINE):
+            bundle.tests[f"{path}::{m.group(1)}"] = {"case_id": c["id"], "capability_id": c["capability_id"], "node_ids": c["node_ids"], "policy": False, "generated_by": "llm"}
+        report.notes.append(f"llm authored {path} for {c['id']}")
+
+
+def _propose_edits(edits: EditStore, pkg: QualityPackage, bundle: Bundle, pid: str, report: ExecutionReport, *, validation_ok: bool, results: list[ExecutionResult] | None = None):
+    failed = {r.test_id for r in (results or []) if r.status != StepStatus.PASS}
+    for path, content in bundle.files.items():
+        if path.endswith("__init__.py"):
+            continue
+        tests_in_file = [t for t in bundle.tests if t.split("::", 1)[0].endswith(path.split("/")[-1]) or path in t]
+        caps = sorted({bundle.tests[t]["capability_id"] for t in tests_in_file})
+        cases = sorted({bundle.tests[t]["case_id"] for t in tests_in_file if bundle.tests[t].get("case_id")})
+        checks = [] if validation_ok else ["validation failed"]
+        bad = [t for t in tests_in_file if t in failed]
+        if bad:
+            checks.append(f"{len(bad)} test(s) failing on the current build (defects or wrong expectations; review before merging)")
+        gen_by = next((bundle.tests[t].get("generated_by", "template") for t in tests_in_file), "template")
+        e = TestEdit(product_id=pkg.product_id, path=path, kind=TestEditKind.ADD, after=content, reason=f"generated from quality package {pkg.run_id} ({pid}, {bundle.mode})",
+                     plugin_id=pid, capability_ids=caps, case_ids=cases, generated_by=gen_by, checks=checks)
+        edits.propose(e)
+        report.test_edits.append(e.id)
+
+
+def _authors(svc: IntelligenceService, snap: Snapshot, pkg: QualityPackage) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for s in pkg.changeset.symbols:
+        f = svc.store.node(snap.id, f"file:{s.path}")
+        names = f.attrs.get("author_names") if f else None  # history keeps counts by default; names only when the profile opts in
+        if isinstance(names, list) and names:
+            out[s.node_id] = [str(n) for n in names][:3]
+    return out
+
+
+# -- rendering --------------------------------------------------------------------------------------------
+def render_report(rep: ExecutionReport) -> str:
+    m = rep.metrics
+    L = [f"# Execution report `{rep.id}`", "", f"product `{rep.product_id}` · package `{rep.package_run_id}` · environment `{rep.environment_id}` · profile `{rep.profile}` · mode `{rep.mode}` · {rep.generated_at[:19]}Z", ""]
+    if rep.release:
+        L += [f"## Release decision: **{rep.release.decision}**", "", *[f"- {a}" for a in rep.release.required_actions], ""]
+    L += ["## Gates", "", "| gate | state | reasons |", "|---|---|---|"]
+    for g in rep.gates:
+        L.append(f"| {g.gate_id} | **{g.state.value}** | {'; '.join(g.reasons)[:200]} |")
+    L += ["", "## Bundles", "", "| plugin | mode | files | tests | validated | dry-run | job | attested | note |", "|---|---|---|---|---|---|---|---|---|"]
+    for b in rep.bundles:
+        L.append(f"| {b.plugin_id} | {b.mode} | {len(b.files)} | {len(b.case_ids)} cases / {', '.join(b.capability_ids)[:60]} | {'✓' if b.validation_ok else '✗'} | "
+                 f"{'✓' if b.dry_run_ok else ('✗' if b.dry_run_ok is False else '-')} | {b.job_status or '-'} | {'✓' if b.manifest_attested else '-'} | {b.skipped_reason or '; '.join(b.validation_messages[:2])} |")
+    L += ["", "## Results", "", (f"{m.get('results', 0)} results: {m.get('passed', 0)} passed, {m.get('failed', 0)} failed, {m.get('errors', 0)} errors · "
+                                 f"verified {m.get('verified', 0)}, contradicted {m.get('contradicted', 0)} · compile rate {m.get('compile_rate')} · execution rate {m.get('execution_rate')}"), "",
+          "| test | status | verifier | class | message |", "|---|---|---|---|---|"]
+    cls = {c.test_id: c for c in rep.classifications}
+    ver = {v.test_id: v.verdict for v in rep.verifier}
+    for r in rep.results:
+        c = cls.get(r.test_id)
+        L.append(f"| `{r.test_id[-90:]}` | {r.status.value} | {ver.get(r.test_id, '-')} | {c.failure_class.value + f' ({c.confidence})' if c else '-'} | {r.message.splitlines()[0][:100] if r.message else ''} |")
+    if rep.repairs:
+        L += ["", "## Repair attempts", "", "| test | iteration | accepted | outcome | blocked reasons |", "|---|---|---|---|---|"]
+        for a in rep.repairs:
+            L.append(f"| `{a.test_id[-80:]}` | {a.iteration} | {'✓' if a.accepted else '✗'} | {a.outcome} | {'; '.join(a.blocked_reasons)} |")
+    L += ["", f"## Defects ({len(rep.defects)})", ""]
+    for d in rep.defects:
+        L += [render_defect(d).replace("# ", "### ", 1), ""]
+    L += ["## Test edits proposed", "", f"{len(rep.test_edits)} edit(s) await approval: `qa edits list` / `qa edits approve <id>` / `qa edits apply <id>`", "",
+          "## Notes", "", *[f"- {n}" for n in rep.notes], ""]
+    return "\n".join(L)
+
+
+def write_report(rep: ExecutionReport, out_dir: Path) -> tuple[Path, Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md, js = out_dir / f"{rep.id}.md", out_dir / f"{rep.id}.json"
+    md.write_text(render_report(rep))
+    js.write_text(json.dumps(json.loads(rep.model_dump_json()), indent=1))
+    return md, js
+
+
+def load_package(path: Path) -> QualityPackage:
+    return QualityPackage.model_validate_json(path.read_text())
+
+
+def git_head(root: Path) -> str | None:
+    try:
+        return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except subprocess.CalledProcessError:
+        return None

@@ -73,8 +73,13 @@ class DockerRunner:
                "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--user", "65534:65534",
                "-v", f"{workdir}:/work:rw", "-w", "/work",
                "-e", "QA_JOB_ID=" + job.id]
-        if self.source_dir:
-            cmd += ["-v", f"{self.source_dir}:/src:ro"]
+        src = job.source_dir or (str(self.source_dir) if self.source_dir else None)
+        if src:
+            cmd += ["-v", f"{src}:/src:ro"]
+        for k, v in job.env.items():
+            if k.isidentifier() and "\n" not in v:
+                cmd += ["-e", f"{k}={v}"]
+        cmd += ["-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1"]
         if egress_hosts:
             labels["egress_enforcement"] = "phase0-bridge-no-host-allowlist"  # honest flag until proxy lands
         else:

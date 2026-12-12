@@ -1,0 +1,45 @@
+{
+  "aggregate": {
+    "cases": 42,
+    "classifier_accuracy": 1.0,
+    "misclassified": [],
+    "confusion": [
+      {
+        "expected": "DATA_ISSUE",
+        "got": "DATA_ISSUE",
+        "n": 6
+      },
+      {
+        "expected": "ENVIRONMENT_FAILURE",
+        "got": "ENVIRONMENT_FAILURE",
+        "n": 7
+      },
+      {
+        "expected": "INFRASTRUCTURE_FAILURE",
+        "got": "INFRASTRUCTURE_FAILURE",
+        "n": 4
+      },
+      {
+        "expected": "PRODUCT_DEFECT",
+        "got": "PRODUCT_DEFECT",
+        "n": 11
+      },
+      {
+        "expected": "TEST_DEFECT",
+        "got": "TEST_DEFECT",
+        "n": 12
+      },
+      {
+        "expected": "UNKNOWN",
+        "got": "UNKNOWN",
+        "n": 2
+      }
+    ],
+    "thresholds": {
+      "maturity": "alpha",
+      "classifier_accuracy": "PASS"
+    },
+    "passed": true
+  },
+  "results": null
+}

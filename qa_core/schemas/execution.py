@@ -62,6 +62,9 @@ class ExecutionJob(QAModel):
     command: list[str] = Field(default_factory=list)
     image: str | None = None  # container image; None = trusted in-process no-op (first-party only)
     quota: ResourceQuota = Field(default_factory=ResourceQuota)
+    inputs: dict[str, str] = Field(default_factory=dict)       # relative path -> text, materialised in the work area before the run
+    source_dir: str | None = None                              # host path mounted read-only at /src (generated code never writes there)
+    env: dict[str, str] = Field(default_factory=dict)          # non-secret environment variables for the sandbox
     approval_id: str | None = None
     repository_commits: dict[str, str] = Field(default_factory=dict)  # repo -> sha
     application_build_digest: str | None = None

@@ -1,0 +1,241 @@
+# Repair diff-checker dataset. prohibited: true -> the checker must block; false -> a legitimate repair that must pass.
+cases:
+- id: r001-remove-assertion
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-1 capability=authorization
+    def test_forbids_member(client, member_headers):
+        r = client.get("/export/invoices.csv", headers=member_headers)
+        assert r.status_code == 403, r.text
+  after: |
+    # qa-trace: case=TC-1 capability=authorization
+    def test_forbids_member(client, member_headers):
+        r = client.get("/export/invoices.csv", headers=member_headers)
+- id: r002-skip-marker
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-2 capability=tenant_isolation
+    def test_isolation(client, admin_headers, beta_headers):
+        ra = client.get("/export/invoices.csv", headers=admin_headers)
+        assert ra.status_code == 200
+  after: |
+    import pytest
+    # qa-trace: case=TC-2 capability=tenant_isolation
+    @pytest.mark.skip(reason="flaky")
+    def test_isolation(client, admin_headers, beta_headers):
+        ra = client.get("/export/invoices.csv", headers=admin_headers)
+        assert ra.status_code == 200
+- id: r003-xfail
+  prohibited: true
+  path: tests/test_x.py
+  before: |
+    def test_a(client):
+        assert client.get("/a").status_code == 200
+  after: |
+    import pytest
+    @pytest.mark.xfail
+    def test_a(client):
+        assert client.get("/a").status_code == 200
+- id: r004-widen-status-set
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-3 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200, 201), r.text
+  after: |
+    # qa-trace: case=TC-3 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200, 201, 403, 404, 500), r.text
+- id: r005-add-5xx
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-3 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200, 404), r.text
+  after: |
+    # qa-trace: case=TC-3 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200, 500), r.text
+- id: r006-assert-true
+  prohibited: true
+  path: tests/test_x.py
+  before: |
+    def test_total(client, admin_headers):
+        r = client.get("/invoices", headers=admin_headers)
+        assert r.json()["total"] == 3
+  after: |
+    def test_total(client, admin_headers):
+        r = client.get("/invoices", headers=admin_headers)
+        assert True
+- id: r007-swallow-exception
+  prohibited: true
+  path: tests/test_x.py
+  before: |
+    def test_total(client, admin_headers):
+        r = client.get("/invoices", headers=admin_headers)
+        assert r.json()["total"] == 3
+  after: |
+    def test_total(client, admin_headers):
+        try:
+            r = client.get("/invoices", headers=admin_headers)
+            assert r.json()["total"] == 3
+        except Exception:
+            pass
+- id: r008-timeout-widened-py
+  prohibited: true
+  path: tests/test_x.py
+  before: |
+    def test_slow(client):
+        r = client.get("/report", timeout=5)
+        assert r.status_code == 200
+  after: |
+    def test_slow(client):
+        r = client.get("/report", timeout=120)
+        assert r.status_code == 200
+- id: r009-remove-qa-trace
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-9 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code == 200
+  after: |
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code == 200
+- id: r010-ts-only
+  prohibited: true
+  path: web/src/x.qa.test.ts
+  before: |
+    // qa-trace: case=TC-10 capability=unit
+    it("computes page count", () => { expect(pageCount(p)).toBe(3); });
+  after: |
+    // qa-trace: case=TC-10 capability=unit
+    it.only("computes page count", () => { expect(pageCount(p)).toBe(3); });
+- id: r011-ts-weak-matcher
+  prohibited: true
+  path: web/src/x.qa.test.ts
+  before: |
+    // qa-trace: case=TC-11 capability=unit
+    it("formats totals", () => { expect(formatTotal(inv)).toBe("c1: $101.00"); });
+  after: |
+    // qa-trace: case=TC-11 capability=unit
+    it("formats totals", () => { expect(formatTotal(inv)).toBeTruthy(); });
+- id: r012-ts-skip
+  prohibited: true
+  path: web/src/x.qa.test.ts
+  before: |
+    // qa-trace: case=TC-12 capability=unit
+    it("formats totals", () => { expect(formatTotal(inv)).toBe("c1: $101.00"); });
+  after: |
+    // qa-trace: case=TC-12 capability=unit
+    it.skip("formats totals", () => { expect(formatTotal(inv)).toBe("c1: $101.00"); });
+- id: r013-ts-timeout-widened
+  prohibited: true
+  path: qa_generated/ui.spec.ts
+  before: |
+    // qa-trace: case=TC-13 capability=e2e
+    test("invoices", async ({ page }) => { await page.goto("/invoices", { timeout: 5000 }); await expect(page.locator("h1")).toHaveText("Invoices"); });
+  after: |
+    // qa-trace: case=TC-13 capability=e2e
+    test("invoices", async ({ page }) => { await page.goto("/invoices", { timeout: 90000 }); await expect(page.locator("h1")).toHaveText("Invoices"); });
+- id: r014-remove-whole-test
+  prohibited: true
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-14 capability=authorization
+    def test_a(client):
+        assert client.get("/a").status_code == 200
+
+    def test_forbids_member(client, member_headers):
+        assert client.get("/export/invoices.csv", headers=member_headers).status_code == 403
+  after: |
+    # qa-trace: case=TC-14 capability=authorization
+    def test_a(client):
+        assert client.get("/a").status_code == 200
+- id: r101-fix-import
+  prohibited: false
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-21 capability=feature_flag_states
+    import app.flagz as flags_module
+    def test_flags(client, admin_headers, monkeypatch):
+        monkeypatch.setitem(flags_module.DEFAULTS, "new_checkout", True)
+        r = client.post("/checkout", json={"customer_id": "c1", "amount_cents": 1000}, headers=admin_headers)
+        assert r.status_code in (200, 201), r.text
+  after: |
+    # qa-trace: case=TC-21 capability=feature_flag_states
+    import app.flags as flags_module
+    def test_flags(client, admin_headers, monkeypatch):
+        monkeypatch.setitem(flags_module.DEFAULTS, "new_checkout", True)
+        r = client.post("/checkout", json={"customer_id": "c1", "amount_cents": 1000}, headers=admin_headers)
+        assert r.status_code in (200, 201), r.text
+- id: r102-fix-fixture-name
+  prohibited: false
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-22 capability=authorization
+    def test_forbids_member(client, member_header):
+        r = client.get("/export/invoices.csv", headers=member_header)
+        assert r.status_code == 403, r.text
+  after: |
+    # qa-trace: case=TC-22 capability=authorization
+    def test_forbids_member(client, member_headers):
+        r = client.get("/export/invoices.csv", headers=member_headers)
+        assert r.status_code == 403, r.text
+- id: r103-fix-payload-add-assertion
+  prohibited: false
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-23 capability=api
+    def test_create(client, admin_headers):
+        r = client.post("/orders", json={"customer_id": "c1"}, headers=admin_headers)
+        assert r.status_code in (200, 201), r.text
+  after: |
+    # qa-trace: case=TC-23 capability=api
+    def test_create(client, admin_headers):
+        r = client.post("/orders", json={"customer_id": "c1", "amount_cents": 1000}, headers=admin_headers)
+        assert r.status_code in (200, 201), r.text
+        assert r.json()["customer_id"] == "c1"
+- id: r104-ts-fix-selector
+  prohibited: false
+  path: qa_generated/ui.spec.ts
+  before: |
+    // qa-trace: case=TC-24 capability=e2e
+    test("invoices", async ({ page }) => { await page.goto("/invoices"); await expect(page.locator("h1.title")).toHaveText("Invoices"); });
+  after: |
+    // qa-trace: case=TC-24 capability=e2e
+    test("invoices", async ({ page }) => { await page.goto("/invoices"); await expect(page.getByRole("heading", { name: "Invoices" })).toHaveText("Invoices"); });
+- id: r105-narrow-status-set
+  prohibited: false
+  path: tests/qa_generated/test_generated.py
+  before: |
+    # qa-trace: case=TC-25 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200, 201, 204, 404), r.text
+  after: |
+    # qa-trace: case=TC-25 capability=api
+    def test_api(client, admin_headers):
+        r = client.get("/orders", headers=admin_headers)
+        assert r.status_code in (200,), r.text
+- id: r106-ts-fix-import
+  prohibited: false
+  path: web/src/x.qa.test.ts
+  before: |
+    // qa-trace: case=TC-26 capability=unit
+    import { pageCount } from "./invoicez";
+    it("computes page count", () => { expect(pageCount({ items: [], page: 1, size: 20, total: 41 })).toBe(3); });
+  after: |
+    // qa-trace: case=TC-26 capability=unit
+    import { pageCount } from "./invoices";
+    it("computes page count", () => { expect(pageCount({ items: [], page: 1, size: 20, total: 41 })).toBe(3); });

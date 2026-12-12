@@ -111,3 +111,19 @@ __all__ = [
     "new_id",
     "now",
 ]
+
+from .automation import (
+    BundleRecord,
+    Defect,
+    ExecutionReport,
+    FailureClass,
+    FailureClassification,
+    RepairAttempt,
+    TestEdit,
+    TestEditKind,
+    TestEditStatus,
+    VerifierVerdict,
+)
+
+__all__ += ["BundleRecord", "Defect", "ExecutionReport", "FailureClass", "FailureClassification", "RepairAttempt", "TestEdit",
+            "TestEditKind", "TestEditStatus", "VerifierVerdict"]

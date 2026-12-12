@@ -1,0 +1,145 @@
+"""Automation, execution lifecycle and defect contracts (plan §8, §13, §18)."""
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import Field
+
+from .common import QAModel, new_id, now
+from .execution import ExecutionResult
+from .policy import GateResult, ReleaseAssessment
+
+
+class FailureClass(StrEnum):
+    PRODUCT_DEFECT = "PRODUCT_DEFECT"
+    TEST_DEFECT = "TEST_DEFECT"
+    ENVIRONMENT_FAILURE = "ENVIRONMENT_FAILURE"
+    DATA_ISSUE = "DATA_ISSUE"
+    INFRASTRUCTURE_FAILURE = "INFRASTRUCTURE_FAILURE"
+    FLAKY = "FLAKY"
+    UNKNOWN = "UNKNOWN"
+
+
+class FailureClassification(QAModel):
+    test_id: str
+    job_id: str
+    failure_class: FailureClass
+    confidence: float = Field(ge=0, le=1)
+    signals: list[str] = Field(default_factory=list)   # which deterministic rules fired
+    source: str = "rules"                               # rules | model | human
+    message: str = ""
+
+
+class TestEditKind(StrEnum):
+    ADD = "add"
+    UPDATE = "update"
+    DELETE = "delete"
+    QUARANTINE = "quarantine"
+    REBASELINE = "rebaseline"
+
+
+class TestEditStatus(StrEnum):
+    PROPOSED = "proposed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    APPLIED = "applied"
+
+
+class TestEdit(QAModel):
+    """Any change to a repository's tests. Nothing is written to the repository until approved."""
+
+    id: str = Field(default_factory=lambda: new_id("edit"))
+    product_id: str
+    path: str
+    kind: TestEditKind
+    before: str | None = None
+    after: str | None = None
+    reason: str
+    plugin_id: str
+    capability_ids: list[str] = Field(default_factory=list)
+    case_ids: list[str] = Field(default_factory=list)
+    generated_by: str = "template"  # template | llm | repair | human
+    requires_approval: bool = True
+    status: TestEditStatus = TestEditStatus.PROPOSED
+    proposed_at: datetime = Field(default_factory=now)
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    applied_at: datetime | None = None
+    checks: list[str] = Field(default_factory=list)  # diff-checker findings (empty = clean)
+
+
+class RepairAttempt(QAModel):
+    test_id: str
+    iteration: int
+    proposed_by: str  # llm | human
+    accepted: bool
+    blocked_reasons: list[str] = Field(default_factory=list)
+    edit_id: str | None = None
+    outcome: str = ""  # PASS | FAIL | NOT_RUN
+
+
+class VerifierVerdict(QAModel):
+    test_id: str
+    job_id: str
+    verdict: str  # VERIFIED | UNVERIFIED | CONTRADICTED
+    checks: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class Defect(QAModel):
+    id: str = Field(default_factory=lambda: new_id("def"))
+    product_id: str
+    title: str
+    severity: str  # S1 | S2 | S3 | S4
+    classification: FailureClass = FailureClass.PRODUCT_DEFECT
+    test_ids: list[str] = Field(default_factory=list)
+    capability_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    job_ids: list[str] = Field(default_factory=list)
+    message: str = ""
+    rca_hypotheses: list[str] = Field(default_factory=list)
+    changed_symbols: list[str] = Field(default_factory=list)
+    suspected_owners: list[str] = Field(default_factory=list)
+    dedupe_key: str
+    status: str = "draft"  # draft | filed | fixed | verified | closed
+    tracker_ref: str | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
+class BundleRecord(QAModel):
+    plugin_id: str
+    mode: str
+    files: list[str]
+    case_ids: list[str] = Field(default_factory=list)
+    capability_ids: list[str] = Field(default_factory=list)
+    validation_ok: bool
+    validation_messages: list[str] = Field(default_factory=list)
+    dry_run_ok: bool | None = None
+    dry_run_messages: list[str] = Field(default_factory=list)
+    job_id: str | None = None
+    job_status: str | None = None
+    manifest_attested: bool = False
+    skipped_reason: str | None = None
+
+
+class ExecutionReport(QAModel):
+    id: str = Field(default_factory=lambda: new_id("exec"))
+    product_id: str
+    package_run_id: str | None
+    environment_id: str
+    profile: str
+    mode: str
+    generated_at: str = Field(default_factory=lambda: now().isoformat())
+    bundles: list[BundleRecord] = Field(default_factory=list)
+    results: list[ExecutionResult] = Field(default_factory=list)
+    classifications: list[FailureClassification] = Field(default_factory=list)
+    repairs: list[RepairAttempt] = Field(default_factory=list)
+    verifier: list[VerifierVerdict] = Field(default_factory=list)
+    defects: list[Defect] = Field(default_factory=list)
+    test_edits: list[str] = Field(default_factory=list)  # TestEdit ids proposed
+    gates: list[GateResult] = Field(default_factory=list)
+    release: ReleaseAssessment | None = None
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    notes: list[str] = Field(default_factory=list)

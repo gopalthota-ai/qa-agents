@@ -21,8 +21,10 @@ providers:
     local: false
 
 roles:
-  reasoning:  {provider: local-ollama, model: "qwen3:32b", num_ctx: 32768, think: true}
-  auditor:    {provider: local-ollama, model: "qwen3:32b", num_ctx: 32768, think: true}
+  # qwen3-coder:30b (MoE, ~3B active) is the default for reasoning too: on a laptop it is 5-8x faster than the dense qwen3:32b
+  # with comparable structured-output validity (benchmarks/baselines/model-scorecard.json). Swap per role as hardware allows.
+  reasoning:  {provider: local-ollama, model: "qwen3-coder:30b", num_ctx: 32768, think: false}
+  auditor:    {provider: local-ollama, model: "qwen3-coder:30b", num_ctx: 32768, think: false}
   code:       {provider: local-ollama, model: "qwen3-coder:30b", num_ctx: 65536}
   classifier: {provider: local-ollama, model: "qwen3:8b", num_ctx: 16384, think: false}
   embedding:  {provider: local-ollama, model: "qwen3-embedding"}

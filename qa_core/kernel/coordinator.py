@@ -34,6 +34,12 @@ class KernelContext:
     runners: dict[str, Runner] = field(default_factory=dict)
 
 
+EVIDENCE_BY_SUFFIX = {".json": EvidenceKind.RESULT, ".xml": EvidenceKind.REPORT, ".txt": EvidenceKind.LOG, ".log": EvidenceKind.LOG,
+                      ".png": EvidenceKind.SCREENSHOT, ".jpg": EvidenceKind.SCREENSHOT, ".zip": EvidenceKind.TRACE, ".webm": EvidenceKind.TRACE,
+                      ".html": EvidenceKind.REPORT, ".csv": EvidenceKind.RESULT}
+MAX_EVIDENCE_BYTES = 50 * 1024 * 1024
+
+
 class Coordinator:
     def __init__(self, ctx: KernelContext):
         self.ctx = ctx
@@ -78,6 +84,16 @@ class Coordinator:
         workdir = self.ctx.workspace_root / "work" / job.id
         workdir.mkdir(parents=True, exist_ok=True)
         workdir.chmod(0o777)
+        for rel, text in job.inputs.items():
+            if rel.startswith("/") or ".." in Path(rel).parts:
+                raise ValueError(f"job input path escapes the work area: {rel}")
+            dest = workdir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text)
+            dest.chmod(0o666)
+        for d in workdir.rglob("*"):
+            if d.is_dir():
+                d.chmod(0o777)
         job.status, job.started_at = JobStatus.RUNNING, now()
         self.ctx.audit.record("kernel", "job.start", job.id, runner=runner_name, workdir=str(workdir))
         try:
@@ -98,9 +114,18 @@ class Coordinator:
                 if data:
                     hashes.append(self.ctx.evidence.put(job.id, kind, data, job.plugin_id,
                                                         {"stream": name, **res.labels}).sha256)
-            for p in sorted(workdir.glob("*.json")):
-                hashes.append(self.ctx.evidence.put(job.id, EvidenceKind.RESULT, p.read_bytes(), job.plugin_id,
-                                                    {"file": p.name, **res.labels}).sha256)
+            for p in sorted(workdir.glob("*")):
+                if not p.is_file() or p.name.startswith("."):
+                    continue
+                kind = EVIDENCE_BY_SUFFIX.get(p.suffix.lower())
+                if kind is None or p.stat().st_size > MAX_EVIDENCE_BYTES:
+                    continue
+                hashes.append(self.ctx.evidence.put(job.id, kind, p.read_bytes(), job.plugin_id, {"file": p.name, **res.labels}).sha256)
+            for p in sorted((workdir / "artifacts").rglob("*")) if (workdir / "artifacts").is_dir() else []:
+                kind = EVIDENCE_BY_SUFFIX.get(p.suffix.lower())
+                if p.is_file() and kind is not None and p.stat().st_size <= MAX_EVIDENCE_BYTES:
+                    hashes.append(self.ctx.evidence.put(job.id, kind, p.read_bytes(), job.plugin_id,
+                                                        {"file": str(p.relative_to(workdir)), **res.labels}).sha256)
         finally:
             job.completed_at = now()
             try:

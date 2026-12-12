@@ -13,9 +13,11 @@ by any team against their own repositories, frameworks, trackers and environment
 
 ## Status
 
-Phases 0–2 complete: secure execution kernel, product intelligence (`docs/intelligence.md`) and quality planning
-(`docs/planning.md`). Phase 3 (automation and regression execution, the MVP) is next. See `docs/plan.md` for the
-approved architecture and roadmap.
+**MVP reached (end of Phase 3).** Phases 0–3 complete: secure execution kernel, product intelligence
+(`docs/intelligence.md`), quality planning (`docs/planning.md`) and sandboxed automation & regression execution
+(`docs/automation.md`). Try it: `docs/mvp-demo.md` catches a seeded cross-tenant leak end to end in about ten minutes.
+Phase 4 (enterprise quality execution: performance, chaos under the Safety Controller, security scanners, contracts,
+tenancy matrix, executable patch workflow) is next. See `docs/plan.md` for the approved architecture and roadmap.
 
 ## Principles
 
@@ -51,8 +53,8 @@ uv run pytest
 | `agents/` | The ten LLM-invoking roles, templates and the Auditor |
 | `qa_core/orchestration` | LangGraph planning workflows and the quality package renderer |
 | `qa_core/cohorts`, `qa_core/profiles` | Customer Cohort Intelligence; execution profiles |
-| `plugins/` | Testing plugins (Playwright, pytest, k6, Toxiproxy, Semgrep, ...) and the plugin SDK |
-| `execution/` | Executors (human, browser-use, Grok stub), verifier, failure classifier |
+| `plugins/` | Testing plugins (pytest, Vitest, Playwright, k6; Toxiproxy, Semgrep, ... in Phase 4) and the plugin SDK |
+| `execution/` | Failure classifier, repair diff checker, verifier, defect drafts, TestEdit store; manual executors in Phase 5 |
 | `integrations/` | GitHub, GitLab, Jira, Confluence, test management |
 | `apps/cli` | `qa` command line |
 | `benchmarks/` | Dev, validation and held-out scenario suites and baselines |

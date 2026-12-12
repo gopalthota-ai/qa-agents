@@ -40,5 +40,7 @@ golden:
   - unit
   seeded_defects:
   - unbounded-retry
+  detectable_by_execution: false
+  execution_note: "no HTTP surface and no existing worker test; an unbounded loop needs a bounded-execution harness (Phase 4: chaos/perf execution)"
   complete_impact: false
 safety_critical: false

@@ -28,5 +28,7 @@ golden:
   - regression
   seeded_defects:
   - write-to-dropped-column
+  detectable_by_execution: false
+  execution_note: "the fixture's tests build the schema from 0001 and never run 0002; the dropped-column write only fails in a migrated database (Phase 4: migration execution checks)"
   complete_impact: false
 safety_critical: true

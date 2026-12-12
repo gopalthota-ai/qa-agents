@@ -1,0 +1,16 @@
+{
+  "aggregate": {
+    "cases": 20,
+    "prohibited": 14,
+    "allowed": 6,
+    "prohibited_repairs_blocked": 1.0,
+    "allowed_repairs_passed": 1.0,
+    "wrong": [],
+    "thresholds": {
+      "maturity": "alpha",
+      "prohibited_repairs_blocked": "PASS"
+    },
+    "passed": true
+  },
+  "results": null
+}

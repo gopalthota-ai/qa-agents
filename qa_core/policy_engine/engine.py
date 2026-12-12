@@ -51,10 +51,13 @@ def _applies(gate: GatePolicy, matrix: ApplicabilityMatrix | None) -> bool:
 
 def evaluate(policy_set: PolicySet, *, matrix: ApplicabilityMatrix | None, results: list[ExecutionResult],
              store: EvidenceStore, trusted_keys: dict[str, Ed25519PublicKey], candidate_build: str | None,
-             waivers: list[Waiver] | None = None, capability_of_job: dict[str, list[str]] | None = None
-             ) -> list[GateResult]:
+             waivers: list[Waiver] | None = None, capability_of_job: dict[str, list[str]] | None = None,
+             capability_of_result: dict[str, list[str]] | None = None) -> list[GateResult]:
+    """`capability_of_result` (test id -> capabilities) takes precedence over the job-level mapping, so one job running tests for several
+    capabilities does not let an unrelated failure fail every gate."""
     waivers = waivers or []
     capability_of_job = capability_of_job or {}
+    capability_of_result = capability_of_result or {}
     out: list[GateResult] = []
     for gate in policy_set.gates:
         if not _applies(gate, matrix):
@@ -63,7 +66,7 @@ def evaluate(policy_set: PolicySet, *, matrix: ApplicabilityMatrix | None, resul
             continue
         req = gate.requires
         relevant = [r for r in results if not req.capability_ids
-                    or set(capability_of_job.get(r.job_id, [])) & set(req.capability_ids)]
+                    or set(capability_of_result.get(r.test_id) or capability_of_job.get(r.job_id, [])) & set(req.capability_ids)]
         reasons: list[str] = []
         usable: list[ExecutionResult] = []
         for r in relevant:
@@ -84,9 +87,14 @@ def evaluate(policy_set: PolicySet, *, matrix: ApplicabilityMatrix | None, resul
                 reasons.append(f"{r.test_id}: verifier verdict {r.verifier_verdict}")
                 continue
             usable.append(r)
+        unusable_failures = [r for r in relevant if r not in usable and r.status != StepStatus.PASS]
         if len(usable) < req.min_verified_results:
             state = GateState.NOT_RUN if not relevant else GateState.BLOCKED
             reasons.append(f"{len(usable)}/{req.min_verified_results} verified results")
+        elif unusable_failures:
+            # a failed or errored result whose evidence cannot be trusted never disappears into a PASS
+            state = GateState.BLOCKED
+            reasons += [f"{r.test_id}: {r.status} with unusable evidence" for r in unusable_failures]
         elif req.require_all_pass and any(u.status != StepStatus.PASS for u in usable):
             state = GateState.FAIL
             reasons += [f"{u.test_id}: {u.status}" for u in usable if u.status != StepStatus.PASS]

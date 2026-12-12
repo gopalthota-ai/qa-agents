@@ -1,0 +1,190 @@
+# Labelled failure outputs (dev split). `message` is the crash line(s) a plugin's normalize() yields; `stderr` the job stream for ERROR sessions.
+# expected ∈ PRODUCT_DEFECT | TEST_DEFECT | ENVIRONMENT_FAILURE | DATA_ISSUE | INFRASTRUCTURE_FAILURE | FLAKY | UNKNOWN
+cases:
+- id: f001-cross-tenant-rows
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: |
+    AssertionError: rows visible to both tenants: ['inv-1,o-1,c1,1010']
+    assert not ({'inv-1,o-1,c1,1010'} & {'inv-1,o-1,c1,1010'})
+- id: f002-existing-assert-eq
+  expected: PRODUCT_DEFECT
+  message: |
+    assert 10100 == 10000
+     +  where 10100 = <Response [201]>.json()['totalCents']
+- id: f003-server-500
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: false
+  message: "AssertionError: unexpected status 500: {\"detail\":\"Internal Server Error\"}"
+- id: f004-role-not-refused
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: "AssertionError: role member was not refused: 200 id,order_id,customer_id,total_cents"
+- id: f005-unauth-accepted
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: "AssertionError: unauthenticated request accepted: 200"
+- id: f006-invalid-payload-accepted
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: "AssertionError: invalid payload accepted: 201"
+- id: f007-contract-field-missing
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: "AssertionError: contract fields missing from response: ['customerId']"
+- id: f008-vitest-tobe
+  expected: PRODUCT_DEFECT
+  test_id: "test:web/src/invoices.test.ts::invoices view computes page count"
+  message: |
+    AssertionError: expected 2 to be 3 // Object.is equality
+    expect(received).toBe(expected)
+- id: f009-unhandled-exception-app
+  expected: PRODUCT_DEFECT
+  message: |
+    Unhandled exception in application
+    Traceback (most recent call last):
+      File "/work/app/app/billing.py", line 22, in issue_invoice
+    TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'
+- id: f010-generated-non-policy-first-contact
+  expected: UNKNOWN
+  generated: true
+  policy: false
+  message: "AssertionError: unexpected status 404: {\"detail\":\"Not Found\"}"
+- id: f011-fixture-missing
+  expected: TEST_DEFECT
+  generated: true
+  message: "fixture 'beta_headers' not found\navailable fixtures: admin_headers, client, member_headers"
+- id: f012-import-error-generated
+  expected: TEST_DEFECT
+  generated: true
+  message: |
+    ImportError while importing test module '/work/app/tests/qa_generated/test_generated.py'.
+    ModuleNotFoundError: No module named 'app.flagz'
+- id: f013-syntax-error
+  expected: TEST_DEFECT
+  generated: true
+  message: "  File \"/work/app/tests/qa_generated/test_generated.py\", line 41\n    r = client.get(\"/orders\" headers=admin_headers)\nSyntaxError: invalid syntax"
+- id: f014-nameerror
+  expected: TEST_DEFECT
+  generated: true
+  message: "NameError: name 'order_id' is not defined"
+- id: f015-type-error-kwarg
+  expected: TEST_DEFECT
+  generated: true
+  message: "TypeError: get() got an unexpected keyword argument 'json'"
+- id: f016-json-decode-on-csv
+  expected: TEST_DEFECT
+  generated: true
+  message: "json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"
+- id: f017-playwright-strict-mode
+  expected: TEST_DEFECT
+  generated: true
+  test_id: "test:qa_generated/ui.invoices.spec.ts::invoices route renders"
+  message: "Error: strict mode violation: locator('button') resolved to 4 elements"
+- id: f018-playwright-waiting-for-locator
+  expected: TEST_DEFECT
+  generated: true
+  test_id: "test:qa_generated/ui.invoices.spec.ts::invoices route renders"
+  message: "TimeoutError: locator.click: Timeout 30000ms exceeded.\nwaiting for locator('[data-test=export]')"
+- id: f019-vitest-cannot-find-module
+  expected: TEST_DEFECT
+  generated: true
+  test_id: "test:web/src/export.qa.test.ts::export helpers"
+  message: "Error: Cannot find module './exportz' imported from '/work/app/src/export.qa.test.ts'"
+- id: f020-existing-test-import-after-refactor
+  expected: TEST_DEFECT
+  message: "ImportError: cannot import name 'legacy_checkout' from 'app.checkout'"
+- id: f021-connection-refused
+  expected: ENVIRONMENT_FAILURE
+  message: "httpx.ConnectError: [Errno 111] Connection refused"
+- id: f022-dns
+  expected: ENVIRONMENT_FAILURE
+  message: "Error: getaddrinfo ENOTFOUND staging.example.internal"
+- id: f023-read-timeout
+  expected: ENVIRONMENT_FAILURE
+  message: "httpx.ReadTimeout: timed out"
+- id: f024-503
+  expected: ENVIRONMENT_FAILURE
+  message: "AssertionError: unexpected status 503: 503 Service Unavailable"
+- id: f025-playwright-nav-timeout
+  expected: ENVIRONMENT_FAILURE
+  message: "page.goto: Timeout 30000ms exceeded.\nnavigating to \"http://localhost:3000/invoices\", waiting until \"load\""
+- id: f026-net-err
+  expected: ENVIRONMENT_FAILURE
+  message: "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/"
+- id: f027-tls
+  expected: ENVIRONMENT_FAILURE
+  message: "ssl.SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self signed certificate"
+- id: f028-no-such-table
+  expected: DATA_ISSUE
+  message: "sqlite3.OperationalError: no such table: invoices"
+- id: f029-unique-constraint
+  expected: DATA_ISSUE
+  message: "sqlite3.IntegrityError: UNIQUE constraint failed: users.email"
+- id: f030-pg-column
+  expected: DATA_ISSUE
+  message: "psycopg.errors.UndefinedColumn: column \"legacy_status\" does not exist"
+- id: f031-vacuous-isolation
+  expected: DATA_ISSUE
+  generated: true
+  policy: true
+  message: "AssertionError: no rows for either tenant: isolation check would be vacuous (seed data or arrange step missing)"
+- id: f032-arrange-422
+  expected: DATA_ISSUE
+  generated: true
+  policy: true
+  message: "AssertionError: arrange failed: 422 {\"detail\":[{\"loc\":[\"body\",\"customer_id\"]}]}"
+- id: f033-keyerror-tenant
+  expected: DATA_ISSUE
+  message: "KeyError: 'tenant_id'"
+- id: f034-oom
+  expected: INFRASTRUCTURE_FAILURE
+  status: ERROR
+  message: "pytest session killed"
+  exit_code: 137
+- id: f035-disk
+  expected: INFRASTRUCTURE_FAILURE
+  status: ERROR
+  message: "OSError: [Errno 28] No space left on device"
+- id: f036-docker
+  expected: INFRASTRUCTURE_FAILURE
+  status: ERROR
+  message: "docker: Error response from daemon: failed to create task for container"
+- id: f037-readonly-fs
+  expected: INFRASTRUCTURE_FAILURE
+  status: ERROR
+  message: "OSError: [Errno 30] Read-only file system: '/src/tests/__pycache__'"
+- id: f038-session-error-no-report
+  expected: TEST_DEFECT
+  status: ERROR
+  generated: true
+  message: "ERROR tests/qa_generated/test_generated.py - IndentationError: unexpected indent"
+- id: f039-vitest-reference-error
+  expected: TEST_DEFECT
+  generated: true
+  test_id: "test:web/src/x.qa.test.ts::x"
+  message: "ReferenceError: describe is not defined"
+- id: f040-k6-threshold
+  expected: PRODUCT_DEFECT
+  test_id: "k6:smoke::http_req_duration"
+  message: "AssertionError: threshold http_req_duration p(95)<800 failed: p(95)=1432.11 (assert 1432.11 < 800)"
+- id: f041-generated-traceback-quotes-vacuous-line
+  expected: PRODUCT_DEFECT
+  generated: true
+  policy: true
+  message: |
+    AssertionError: rows visible to both tenants: ['inv-7,o-3,c1,1010']
+    assert not ({'inv-7,o-3,c1,1010'} & {'inv-7,o-3,c1,1010'})
+        rows_a, rows_b = _rows(ra), _rows(rb)
+        assert rows_a or rows_b, "no rows for either tenant: isolation check would be vacuous (seed data or arrange step missing)"
+    >   assert not (rows_a & rows_b), f"rows visible to both tenants: {sorted(rows_a & rows_b)[:3]}"
+- id: f042-unknown-garbage
+  expected: UNKNOWN
+  status: ERROR
+  message: "process exited with code 3"

@@ -160,12 +160,14 @@ def score(scn: dict[str, Any], pkg: QualityPackage, r: ScenarioResult) -> Scenar
     return r
 
 
-def run_scenario(scn: dict[str, Any], workspace: Path, profile: str = "standard", gateway=None, keep: Path | None = None) -> tuple[ScenarioResult, QualityPackage | None]:
+def run_scenario(scn: dict[str, Any], workspace: Path, profile: str = "standard", gateway=None, keep: Path | None = None,
+                 fixture_dir: Path | None = None) -> tuple[ScenarioResult, QualityPackage | None]:
+    """Replay one scenario. With `fixture_dir` the edited fixture persists there (needed when the sandbox must mount it)."""
     r = ScenarioResult(id=scn["id"], workflow=scn["workflow"])
     t0 = time.time()
     with tempfile.TemporaryDirectory(prefix="qa-bench-") as tmp:
         try:
-            root = prepare_fixture(scn, Path(tmp) / "fx")
+            root = prepare_fixture(scn, (fixture_dir or Path(tmp)) / "fx")
             svc = IntelligenceService(workspace / scn["id"])
             cohorts = REPO / "examples" / "cohorts" / "cohorts.example.yaml"
             if cohorts.exists():

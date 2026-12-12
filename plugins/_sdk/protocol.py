@@ -43,6 +43,8 @@ class Bundle:
     files: dict[str, str] = field(default_factory=dict)
     mode: str = "skeleton"
     notes: list[str] = field(default_factory=list)
+    tests: dict[str, dict[str, Any]] = field(default_factory=dict)  # generated test id -> {case_id, capability_id, node_ids, policy}
+    selection: list[str] = field(default_factory=list)              # existing tests to run (regression), plugin-native ids
 
 
 @dataclass

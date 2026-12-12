@@ -27,6 +27,8 @@ golden:
   - regression
   seeded_defects:
   - null-tenant-invoice
+  detectable_by_execution: false
+  execution_note: "patch workflow: the defect is a backport conflict across version families, a planning-level finding; executable patch workflow lands in Phase 4"
   complete_impact: false
 safety_critical: false
 target_versions:

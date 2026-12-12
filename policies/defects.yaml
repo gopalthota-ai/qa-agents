@@ -1,0 +1,19 @@
+# Defect severity by the capability whose test failed. Editable per organization.
+severity_by_capability:
+  default: S3
+  tenant_isolation: S1
+  multi_tenant_data: S1
+  authentication: S1
+  authorization: S1
+  data_integrity: S2
+  data_migration: S2
+  contract: S2
+  api_consumer_impact: S2
+  backward_compatibility: S2
+  api: S2
+  regression: S2
+  smoke: S2
+  negative: S3
+  boundary: S3
+  unit: S3
+  e2e: S2

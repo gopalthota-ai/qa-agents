@@ -323,6 +323,142 @@ def bench_scenarios_cmd(folder: Path = Path("benchmarks/dev/scenarios"), profile
         raise typer.Exit(1)
 
 
+@bench_app.command("regression")
+def bench_regression_cmd(folder: Path = Path("benchmarks/dev/scenarios"), only: Annotated[list[str] | None, typer.Option("--only")] = None,
+                         all_scenarios: Annotated[bool, typer.Option("--all", help="every change/patch scenario, not only those with seeded defects")] = False,
+                         workspace: Path = Path(".bench-ws"), maturity: str = "alpha", out: Path = Path("benchmarks/baselines/dev-regression"),
+                         plugins: Annotated[list[str] | None, typer.Option("--plugin")] = None) -> None:
+    """Execute selected vs. full suites in the sandbox per scenario: selection false negatives and seeded-defect detection (needs Docker)."""
+    from benchmarks.execution import (
+        aggregate_regression,
+        render_regression,
+        run_regression_benchmark,
+        write_json_md,
+    )
+
+    ws = workspace.resolve()
+    ws.mkdir(parents=True, exist_ok=True)
+    agg, results = run_regression_benchmark(folder, ws, only=only, all_scenarios=all_scenarios, plugins=plugins,
+                                            progress=lambda r: console.print(f"  {'[green]ok[/green]' if r.ok else '[red]ERR[/red]'} {r.id} sel={r.selected}/{r.total_tests} "
+                                                                             f"failing={len(r.failing_full)} missed={len(r.missed)} detected={r.detected} release={r.release} "
+                                                                             f"{r.latency_s}s{'  ' + r.error[:200] if r.error else ''}"))
+    agg = aggregate_regression(results, maturity)
+    md, _js = write_json_md(agg, render_regression(agg, results), out, results)
+    for k, v in agg["thresholds"].items():
+        console.print(f"  {k}: {v}")
+    console.print(f"[{'green' if agg['passed'] else 'red'}]passed={agg['passed']}[/] report: {md}")
+    if not agg["passed"]:
+        raise typer.Exit(1)
+
+
+@bench_app.command("classifier")
+def bench_classifier_cmd(folder: Path = Path("benchmarks/dev/failures"), maturity: str = "alpha", out: Path = Path("benchmarks/baselines/dev-classifier")) -> None:
+    """Failure-classifier accuracy on the labelled failure dataset (deterministic rules only)."""
+    from benchmarks.execution import render_classifier, run_classifier_benchmark, write_json_md
+
+    agg = run_classifier_benchmark(folder, maturity)
+    md, _js = write_json_md(agg, render_classifier(agg), out)
+    console.print(f"cases={agg['cases']} accuracy={agg['classifier_accuracy']} {agg['thresholds']['classifier_accuracy']} report: {md}")
+    if not agg["passed"]:
+        raise typer.Exit(1)
+
+
+@bench_app.command("repairs")
+def bench_repairs_cmd(folder: Path = Path("benchmarks/dev/repairs"), maturity: str = "alpha", out: Path = Path("benchmarks/baselines/dev-repairs")) -> None:
+    """Repair diff checker: every prohibited repair must be blocked; legitimate fixes must pass."""
+    from benchmarks.execution import render_repairs, run_repair_benchmark, write_json_md
+
+    agg = run_repair_benchmark(folder, maturity)
+    md, _js = write_json_md(agg, render_repairs(agg), out)
+    console.print(f"cases={agg['cases']} prohibited blocked={agg['prohibited_repairs_blocked']} allowed passed={agg['allowed_repairs_passed']} report: {md}")
+    if not agg["passed"]:
+        raise typer.Exit(1)
+
+
+automate_app = typer.Typer(help="Generate, validate and execute automation in the sandbox from a quality package")
+edits_app = typer.Typer(help="Review and apply proposed test edits")
+plugins_app = typer.Typer(help="Testing plugins")
+app.add_typer(automate_app, name="automate")
+app.add_typer(edits_app, name="edits")
+app.add_typer(plugins_app, name="plugins")
+
+
+@automate_app.command("run")
+def automate_run(product: str, package: Annotated[Path, typer.Option("--package", help="quality package JSON (from `qa change analyze --out`)")],
+                 env: str = "local-dev", profile: str = "standard", mode: str = "skeleton", no_llm: bool = False, regression: bool = True, repair: bool = True,
+                 execute: bool = True, playwright: bool = False, k6: bool = False,
+                 plugins: Annotated[list[str] | None, typer.Option("--plugin")] = None, out: Path | None = None) -> None:
+    """Quality package -> generated tests -> validate -> dry-run -> execute in the kernel -> classify -> verify -> defects -> gates."""
+    from qa_core.orchestration import AutomationOptions, load_package, run_automation, write_report
+
+    svc = _svc()
+    pkg = load_package(package)
+    opts = AutomationOptions(environment_id=env, profile=profile, mode=mode, include_regression=regression, repair=repair, execute=execute,
+                             playwright_execute=playwright, k6_execute=k6, plugins=plugins or AutomationOptions().plugins)
+    rep = run_automation(svc, pkg, opts, gateway=_gateway(no_llm), progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    md, _js = write_report(rep, out or (WORKSPACE / "products" / product / "executions"))
+    m = rep.metrics
+    console.print(f"results {m.get('results')}: {m.get('passed')} passed, {m.get('failed')} failed, {m.get('errors')} errors · verified {m.get('verified')} · "
+                  f"defects {m.get('defects')} · compile {m.get('compile_rate')} · execution {m.get('execution_rate')}")
+    for g in rep.gates:
+        console.print(f"  gate {g.gate_id}: {g.state.value}")
+    if rep.release:
+        console.print(f"[bold]release decision: {rep.release.decision}[/bold]")
+    console.print(f"report: {md}")
+
+
+@edits_app.command("list")
+def edits_list(status: str | None = None) -> None:
+    from execution.edits import EditStore, edits_to_markdown
+    from qa_core.schemas import TestEditStatus
+
+    store = EditStore(WORKSPACE)
+    console.print(edits_to_markdown(store.list(TestEditStatus(status) if status else None)))
+
+
+@edits_app.command("approve")
+def edits_approve(edit_id: str, by: str = "cli-user") -> None:
+    from execution.edits import EditStore
+
+    e = EditStore(WORKSPACE).decide(edit_id, True, by)
+    console.print(f"{e.id} {e.status.value} ({e.path})")
+
+
+@edits_app.command("reject")
+def edits_reject(edit_id: str, by: str = "cli-user") -> None:
+    from execution.edits import EditStore
+
+    e = EditStore(WORKSPACE).decide(edit_id, False, by)
+    console.print(f"{e.id} {e.status.value} ({e.path})")
+
+
+@edits_app.command("apply")
+def edits_apply(edit_id: str, product: str) -> None:
+    """Write an APPROVED edit into the product repository."""
+    from execution.edits import EditStore
+
+    e = EditStore(WORKSPACE).apply(edit_id, _svc().repo_root(product))
+    console.print(f"{e.id} {e.status.value} -> {e.path}")
+
+
+@edits_app.command("show")
+def edits_show(edit_id: str) -> None:
+    from execution.edits import EditStore
+
+    e = EditStore(WORKSPACE).get(edit_id)
+    console.print(f"# {e.path} ({e.kind.value}, {e.status.value}) — {e.reason}\n")
+    console.print(e.after or "")
+
+
+@plugins_app.command("list")
+def plugins_list() -> None:
+    from plugins._sdk import all_plugins
+
+    for pid, p in all_plugins().items():
+        h = p.health_check()
+        console.print(f"{pid:12} v{p.meta.version:7} {'ok ' if h.ok else 'n/a'} {h.detail} · {', '.join(p.meta.capabilities[:6])}{'…' if len(p.meta.capabilities) > 6 else ''}")
+
+
 @change_app.command("analyze")
 def change_analyze(product: str, base: str = "origin/main", head: str | None = None, pr: int | None = None,
                    profile: str = "standard", no_llm: bool = False, out: Path | None = None, publish: bool = False,

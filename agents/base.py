@@ -78,6 +78,9 @@ class AgentContext:
         except GatewayError as e:
             self._skip(f"{what or role.value}: model call failed ({str(e)[:80]})")
             out = None
+        except Exception as e:  # noqa: BLE001 - transport/provider failures degrade to deterministic tiers, never crash the run
+            self._skip(f"{what or role.value}: provider error ({type(e).__name__}: {str(e)[:80]})")
+            out = None
         for entry in self.gateway.ledger[before:]:
             self.budget.calls += 1
             self.budget.cached_calls += int(entry.get("cached", False))

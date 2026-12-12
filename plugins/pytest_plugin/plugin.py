@@ -1,0 +1,196 @@
+"""pytest plugin: discover conventions → generate → validate → dry-run (collect-only) → execute in the sandbox → normalize."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import shlex
+from pathlib import Path
+from typing import Any
+
+from plugins._sdk import (
+    PLUGIN_API_VERSION,
+    Bundle,
+    Detection,
+    Health,
+    PermissionManifest,
+    PluginMeta,
+    ValidationResult,
+    docker_available,
+    ensure_image,
+)
+from plugins._sdk.conventions import PytestConventions, discover_pytest
+from plugins._sdk.shell import copy_tree
+from qa_core.schemas import (
+    Environment,
+    Evidence,
+    ExecutionJob,
+    ExecutionResult,
+    ResourceQuota,
+    SafetyClass,
+    StepStatus,
+)
+
+from . import generator
+
+GENERATED_DIR = "qa_generated"
+OUTCOME = {"passed": StepStatus.PASS, "failed": StepStatus.FAIL, "error": StepStatus.ERROR, "skipped": StepStatus.SKIPPED, "xfailed": StepStatus.SKIPPED,
+           "xpassed": StepStatus.PASS}
+
+
+class PytestPlugin:
+    meta = PluginMeta(id="pytest", version="0.1.0", api_version=PLUGIN_API_VERSION,
+                      capabilities=["unit", "api", "integration", "regression", "smoke", "sanity", "negative", "boundary", "contract", "authentication",
+                                    "authorization", "tenant_isolation", "multi_tenant_data", "feature_flag_states", "idempotency", "api_consumer_impact",
+                                    "backward_compatibility", "data_integrity"],
+                      domains=["A_functional", "D_security_privacy", "E_data"], permissions=PermissionManifest(safety_class=SafetyClass.BENIGN),
+                      first_party=True, image="python:3.12-slim")
+
+    def __init__(self) -> None:
+        self.image: str | None = None
+        self.conv: PytestConventions | None = None
+
+    # -- lifecycle --------------------------------------------------------------------------------
+    def health_check(self) -> Health:
+        return Health(docker_available(), "docker available" if docker_available() else "docker unavailable: generation and validation only")
+
+    def check_compatibility(self, ctx: dict[str, Any]) -> ValidationResult:
+        return ValidationResult(True)
+
+    def estimate_resources(self, plan: dict[str, Any]) -> dict[str, Any]:
+        return {"cpus": 1.0, "memory_mb": 1024, "timeout_s": 600}
+
+    def discover(self, repo: Path) -> Detection:
+        self.conv = discover_pytest(repo)
+        present = bool(self.conv.conftest) or any((repo / self.conv.test_root).glob("test_*.py")) or any(repo.glob("**/test_*.py"))
+        notes = [f"test root {self.conv.test_root}", f"client fixture {self.conv.client_fixture}",
+                 f"identities {[(i.fixture, i.tenant, i.role) for i in self.conv.identities]}"]
+        return Detection(present=present, conventions=self.conv.__dict__ | {"identities": [i.__dict__ for i in self.conv.identities]}, notes=notes)
+
+    def prepare(self, env: Environment, plan: dict[str, Any]) -> ValidationResult:
+        """Build (once) the execution image with the product's requirements. Network is used here, never at run time."""
+        if not docker_available():
+            return ValidationResult(False, ["docker unavailable"])
+        conv = self.conv or discover_pytest(Path(plan["repo_root"]))
+        reqs = "\n".join([*conv.requirements, "pytest>=8", "pytest-json-report>=1.5", "httpx>=0.27"]) + "\n"
+        dockerfile = (f"FROM python:{conv.python}-slim\nENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1\n"
+                      "COPY requirements.txt /deps/requirements.txt\nRUN pip install -r /deps/requirements.txt\n")
+        try:
+            self.image = ensure_image("pytest", dockerfile, {"requirements.txt": reqs}, audit=plan.get("audit"))
+        except Exception as e:  # noqa: BLE001
+            return ValidationResult(False, [str(e)[:1500]])
+        return ValidationResult(True, [f"image {self.image}"])
+
+    # -- generation -------------------------------------------------------------------------------
+    def generate(self, plan: dict[str, Any], conventions: dict[str, Any], mode: str) -> Bundle:
+        conv = self.conv or discover_pytest(Path(plan["repo_root"]))
+        endpoints: list[dict[str, Any]] = plan.get("endpoints", [])
+        by_id = {e["id"]: e for e in endpoints}
+        sources: list[str] = []
+        tests: dict[str, dict[str, Any]] = {}
+        seen_fn: set[str] = set()
+        notes: list[str] = []
+        needs_pytest = False
+        for case in plan.get("cases", []):
+            eps = [by_id[n] for n in case.get("node_ids", []) if n in by_id]
+            if not eps:
+                notes.append(f"{case['id']}: no endpoint in trace; left for manual/LLM authoring")
+                continue
+            for ep in eps[:2]:
+                out = generator.gen_case(case, ep, endpoints, conv, mode)
+                if out is None:
+                    notes.append(f"{case['id']}: no template for {case['capability_id']} on {ep['id']}")
+                    continue
+                for fn, src, meta in (out if isinstance(out, list) else [out]):
+                    if fn in seen_fn:
+                        continue
+                    seen_fn.add(fn)
+                    needs_pytest = needs_pytest or "pytest." in src
+                    sources.append(src)
+                    tests[f"{conv.test_root}/{GENERATED_DIR}/test_generated.py::{fn}"] = meta
+        files: dict[str, str] = {}
+        if sources:
+            files[f"{conv.test_root}/{GENERATED_DIR}/__init__.py"] = ""
+            files[f"{conv.test_root}/{GENERATED_DIR}/test_generated.py"] = generator.render_file(sources, conv, needs_pytest)
+        return Bundle(files=files, mode=mode, notes=notes, tests=tests, selection=list(plan.get("selection", [])))
+
+    def validate(self, bundle: Bundle) -> ValidationResult:
+        msgs: list[str] = []
+        ok = True
+        for path, src in bundle.files.items():
+            if not path.endswith(".py"):
+                continue
+            try:
+                tree = ast.parse(src)
+            except SyntaxError as e:
+                ok = False
+                msgs.append(f"{path}: syntax error line {e.lineno}: {e.msg}")
+                continue
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
+                    asserts = sum(isinstance(n, ast.Assert) for n in ast.walk(node))
+                    if asserts == 0:
+                        ok = False
+                        msgs.append(f"{path}::{node.name}: no assertion (assertion-quality rule)")
+                    if any(isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.xfail") for n in ast.walk(node)):
+                        ok = False
+                        msgs.append(f"{path}::{node.name}: skip/xfail in generated test")
+        return ValidationResult(ok, msgs)
+
+    def dry_run(self, bundle: Bundle, env: Environment) -> ValidationResult:
+        return ValidationResult(True, [f"would run {len(bundle.tests)} generated tests and {len(bundle.selection)} selected existing tests in {env.id}"])
+
+    # -- execution --------------------------------------------------------------------------------
+    def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
+                  selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False) -> ExecutionJob:
+        if not self.image:
+            raise RuntimeError("call prepare() first: no execution image")
+        targets = list(selection or bundle.selection or [])
+        gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p]
+        args = ["-q", "-p", "no:cacheprovider", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
+        if collect_only:
+            args.append("--collect-only")
+        pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(t) for t in [*gen_files, *targets])}"
+        script = "set -o pipefail 2>/dev/null; " + " && ".join([
+            copy_tree("/src", "/work/app"),
+            "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
+            "cd /work/app",
+            pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code",
+        ])
+        caps = capability_ids or sorted({m["capability_id"] for m in bundle.tests.values()} | ({"regression"} if targets else set()))
+        return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
+                            environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
+                            source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or ""})
+
+    def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
+        report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)
+        out: list[ExecutionResult] = []
+        if report is None:
+            stderr = next((read(e).decode(errors="replace") for e in evidence if e.labels.get("stream") == "stderr"), "")
+            stdout = next((read(e).decode(errors="replace") for e in evidence if e.labels.get("stream") == "stdout"), "")
+            msg = (stderr or stdout)[-2000:] or f"job {job.status}: {job.status_reason}"
+            return [ExecutionResult(job_id=job.id, test_id="pytest:session", status=StepStatus.ERROR, message=msg, evidence_ids=[e.id for e in evidence])]
+        data = json.loads(read(report))
+        for t in data.get("tests", []):
+            outcome = OUTCOME.get(t.get("outcome", ""), StepStatus.ERROR)
+            msg = ""
+            for phase in ("setup", "call", "teardown"):
+                ph = t.get(phase) or {}
+                if ph.get("outcome") in ("failed", "error"):
+                    crash = ph.get("crash") or {}
+                    msg = (crash.get("message") or "") + "\n" + str(ph.get("longrepr") or "")
+                    break
+            if outcome == StepStatus.SKIPPED and not msg:
+                msg = str((t.get("setup") or {}).get("longrepr") or "")
+            out.append(ExecutionResult(job_id=job.id, test_id=f"test:{t['nodeid']}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
+                                       message=re.sub(r"\x1b\[[0-9;]*m", "", msg)[-4000:], evidence_ids=[report.id]))
+        if not out:
+            out.append(ExecutionResult(job_id=job.id, test_id="pytest:session", status=StepStatus.ERROR, message="no tests collected", evidence_ids=[report.id]))
+        return out
+
+    def cleanup(self, job: ExecutionJob) -> ValidationResult:
+        return ValidationResult(True)
+
+    def verify_recovery(self, env: Environment) -> ValidationResult:
+        return ValidationResult(True, ["benign plugin; nothing to recover"])

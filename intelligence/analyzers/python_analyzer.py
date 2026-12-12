@@ -186,18 +186,23 @@ class _Visitor(ast.NodeVisitor):
         sid = self._sym_id(node.name)
         bases = [".".join(_dotted(b) or ["?"]) for b in node.bases]
         fields: list[str] = []
+        field_types: dict[str, str] = {}
+        field_required: dict[str, bool] = {}
         sensitive: list[str] = []
         tablename: str | None = None
         for stmt in node.body:
             if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                 fields.append(stmt.target.id)
+                field_types[stmt.target.id] = ast.unparse(stmt.annotation)
+                field_required[stmt.target.id] = stmt.value is None or (isinstance(stmt.value, ast.Call) and not any(
+                    kw.arg in ("default", "default_factory") for kw in stmt.value.keywords) and not stmt.value.args)
                 if SENSITIVE.search(stmt.target.id):
                     sensitive.append(stmt.target.id)
             if isinstance(stmt, ast.Assign):
                 for t in stmt.targets:
                     if isinstance(t, ast.Name) and t.id == "__tablename__":
                         tablename = _const_str(stmt.value)
-        attrs = {"kind": "class", "bases": bases, "fields": fields, "sensitive_fields": sensitive,
+        attrs = {"kind": "class", "bases": bases, "fields": fields, "field_types": field_types, "field_required": field_required, "sensitive_fields": sensitive,
                  "doc": (ast.get_docstring(node) or "")[:300], "module": self.mod, "decorators": self._decorator_names(node)}
         self._add_node(Node(id=sid, type=NodeType.SYMBOL, name=node.name, path=self.rel, span=(node.lineno, node.end_lineno or node.lineno),
                             lang="python", tier=1, attrs=attrs))
@@ -234,18 +239,30 @@ class _Visitor(ast.NodeVisitor):
         tenant_scoped = any(w in params for w in TENANT_WORDS) or any(f".{w}" in body_src for w in TENANT_WORDS) \
             or any(mentions_tenant(s) for s in self._strings(node))
         dep_names: list[str] = []
+        roles: list[str] = []
+        body_params: dict[str, str] = {}
+        for a in [*node.args.args, *node.args.kwonlyargs]:
+            if a.annotation is not None and (t := _dotted(a.annotation)) and t[-1][:1].isupper() and t[-1] not in ("Depends", "Header", "Query", "Request", "Response"):
+                body_params[a.arg] = ".".join(t)
+        header_params: list[str] = []
         for a, dflt in zip(node.args.args[len(node.args.args) - len(node.args.defaults):], node.args.defaults, strict=False):
+            if isinstance(dflt, ast.Call) and (h := _dotted(dflt.func)) and h[-1] == "Header":
+                header_params.append(a.arg)
+                body_params.pop(a.arg, None)
             if isinstance(dflt, ast.Call) and (p := _dotted(dflt.func)) and p[-1] == "Depends" and dflt.args:
                 inner = _dotted(dflt.args[0])
                 if inner:
                     dep_names.append(".".join(inner))
                     self.fa.refs.append(Ref(src=sid, parts=[x.rstrip("()") for x in inner], kind="call", line=node.lineno))
+                if isinstance(dflt.args[0], ast.Call) and (q := _dotted(dflt.args[0].func)) and q[-1] == "require_role":
+                    roles = [s for s in (_const_str(x) for x in dflt.args[0].args) if s]
+                body_params.pop(a.arg, None)
         mentions = sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
                           | {w for s in self._strings(node) for w in re.findall(r"[a-z_]{4,}", s.lower())})[:60]
         attrs = {"kind": "method" if self.class_stack else "function", "params": params, "annotations": annotations, "mentions": mentions,
                  "returns": ast.unparse(node.returns) if node.returns else None, "decorators": decorators,
                  "doc": (ast.get_docstring(node) or "")[:300], "module": self.mod, "tenant_scoped": tenant_scoped,
-                 "depends": dep_names, "async": isinstance(node, ast.AsyncFunctionDef), "is_fixture": is_fixture,
+                 "depends": dep_names, "header_params": header_params, "async": isinstance(node, ast.AsyncFunctionDef), "is_fixture": is_fixture,
                  "complexity": sum(isinstance(n, ast.If | ast.For | ast.While | ast.Try | ast.With | ast.BoolOp) for n in ast.walk(node)) + 1}
         if is_test:
             tid = f"test:{self.rel}::" + "::".join([*self.class_stack, node.name])
@@ -270,6 +287,7 @@ class _Visitor(ast.NodeVisitor):
             owner = sid
             if tenant_scoped:
                 self._add_edge(sid, TENANT_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
+            self._route_extra = (roles, body_params)
             self._routes(node, sid, dep_names, tenant_scoped)
         self._body(node, owner)
 
@@ -297,11 +315,13 @@ class _Visitor(ast.NodeVisitor):
                                             "require_role()", "login_required", "authenticated") for n in dep_names) \
                 or any(x in ".".join(dep_names) for x in ("auth", "session", "user", "role", "tenant"))
             response_model = next((ast.unparse(kw.value) for kw in d.keywords if kw.arg == "response_model"), None)
+            roles, body_params = getattr(self, "_route_extra", ([], {}))
             for m in methods:
                 eid = f"endpoint:{m} {full}"
                 self._add_node(Node(id=eid, type=NodeType.ENDPOINT, name=f"{m} {full}", path=self.rel, lang="python", tier=1,
                                     attrs={"method": m, "path": full, "handler": sid, "authenticated": auth, "response_model": response_model,
-                                           "tenant_scoped": tenant_scoped, "pattern": re.sub(r"\{[^}]*\}", "{}", full)}))
+                                           "tenant_scoped": tenant_scoped, "pattern": re.sub(r"\{[^}]*\}", "{}", full), "roles": roles,
+                                           "body_params": body_params, "path_params": re.findall(r"\{([^}:]+)", full)}))
                 self._add_edge(eid, sid, EdgeType.ROUTES_TO)
                 if tenant_scoped:
                     self._add_edge(eid, TENANT_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
