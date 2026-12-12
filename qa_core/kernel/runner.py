@@ -8,7 +8,7 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from qa_core.schemas import ExecutionJob
 
@@ -39,13 +39,34 @@ class DockerRunner:
         if shutil.which("docker") is None:
             raise RuntimeError("docker not found; DockerRunner unavailable")
 
+    _mount_ok: ClassVar[dict[str, bool]] = {}
+
     def _container_name(self, job: ExecutionJob) -> str:
         return f"qa-{job.id}"
+
+    def _assert_mount_roundtrip(self, workdir: Path, image: str) -> None:
+        """Docker Desktop only shares some host paths; an unshared bind mount is silently empty. Probe once per root."""
+        key = str(workdir.parent)
+        if key in self._mount_ok:
+            if not self._mount_ok[key]:
+                raise RuntimeError(f"workdir root {key} is not shared with Docker; set QA_WORKSPACE under a shared path")
+            return
+        marker = workdir / ".mount-probe"
+        subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "65534:65534",
+                        "-v", f"{workdir}:/work:rw", image, "sh", "-c", "echo ok > /work/.mount-probe"],
+                       capture_output=True, check=False, timeout=60)
+        ok = marker.exists()
+        if ok:
+            marker.unlink()
+        self._mount_ok[key] = ok
+        if not ok:
+            raise RuntimeError(f"workdir root {key} is not shared with Docker; set QA_WORKSPACE under a shared path")
 
     def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event) -> RunResult:
         if not job.image:
             raise ValueError("DockerRunner requires job.image")
         labels: dict[str, str] = {}
+        self._assert_mount_roundtrip(workdir, job.image)
         cmd = ["docker", "run", "--rm", "--name", self._container_name(job),
                "--cpus", str(job.quota.cpus), "--memory", f"{job.quota.memory_mb}m",
                "--pids-limit", "512", "--read-only", "--tmpfs", f"/tmp:rw,size={job.quota.disk_mb}m",

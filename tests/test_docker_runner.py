@@ -1,6 +1,8 @@
 """Integration: real Docker sandbox. Skipped when Docker is unavailable."""
 import shutil
 import subprocess
+import uuid
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +13,31 @@ docker_ok = shutil.which("docker") and subprocess.run(["docker", "info"], captur
 pytestmark = pytest.mark.skipif(not docker_ok, reason="docker daemon not available")
 
 
-def test_sandbox_blocks_network_runs_non_root_readonly_and_collects_results(kernel):
+@pytest.fixture
+def shared_workspace():
+    # Docker Desktop shares /Users but not pytest's /var/folders temp dir; keep the work area under the repo.
+    root = Path(__file__).resolve().parent / ".tmp-docker-ws" / uuid.uuid4().hex
+    root.mkdir(parents=True)
+    yield root
+    shutil.rmtree(root.parent, ignore_errors=True)
+
+
+def test_unshared_workdir_fails_fast_with_reason(kernel):
+    kernel.ctx.runners["docker"] = DockerRunner()
+    job = ExecutionJob(workspace_id="ws", product_id="p", plugin_id="probe", environment_id="test-01",
+                       image="alpine:3.20", command=["true"], quota=ResourceQuota(timeout_s=60))
+    kernel.submit(job)
+    kernel.run(job.id, "docker", "0.0.1")
+    if job.status == JobStatus.SUCCEEDED:
+        pytest.skip("temp dir is shared with Docker on this machine")
+    assert job.status == JobStatus.FAILED
+    stderr = next(kernel.ctx.evidence.read(e).decode() for e in kernel.ctx.evidence.for_job(job.id)
+                  if e.labels.get("stream") == "stderr")
+    assert "not shared with Docker" in stderr
+
+
+def test_sandbox_blocks_network_runs_non_root_readonly_and_collects_results(kernel, shared_workspace):
+    kernel.ctx.workspace_root = shared_workspace
     kernel.ctx.runners["docker"] = DockerRunner()
     job = ExecutionJob(workspace_id="ws", product_id="p", plugin_id="probe", capability_ids=["smoke"],
                        environment_id="test-01", image="alpine:3.20",

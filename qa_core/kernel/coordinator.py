@@ -19,7 +19,7 @@ from qa_core.schemas import (
 from .audit import AuditLog
 from .environments import EnvironmentRegistry
 from .evidence import EvidenceStore, RunnerIdentity, attest
-from .runner import Runner
+from .runner import Runner, RunResult
 
 
 @dataclass
@@ -81,7 +81,10 @@ class Coordinator:
         job.status, job.started_at = JobStatus.RUNNING, now()
         self.ctx.audit.record("kernel", "job.start", job.id, runner=runner_name, workdir=str(workdir))
         try:
-            res = runner.run(job, workdir, job.quota.egress_hosts, cancel)
+            try:
+                res = runner.run(job, workdir, job.quota.egress_hosts, cancel)
+            except RuntimeError as e:  # runner preflight failures are recorded, never swallowed
+                res = RunResult(exit_code=-1, stdout=b"", stderr=str(e).encode(), labels={"runner_error": "preflight"})
             if res.cancelled:
                 job.status, job.status_reason = JobStatus.CANCELLED, "cancelled"
             elif res.timed_out:
