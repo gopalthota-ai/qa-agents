@@ -1,0 +1,6 @@
+# Environment registry. Unregistered targets are refused. Production never allows disruptive/destructive in MVP/V1.
+environments:
+  - {id: local-dev, env_class: local, base_url: http://localhost:3000, allowed_hosts: [localhost, 127.0.0.1], allowed_safety_classes: [benign, disruptive], owners: [me]}
+  - {id: test-01, env_class: test, base_url: http://test-01.internal, allowed_hosts: [test-01.internal], allowed_safety_classes: [benign, disruptive, destructive], owners: [qe]}
+  - {id: staging-01, env_class: staging, base_url: https://staging.example.internal, allowed_hosts: [staging.example.internal], allowed_safety_classes: [benign, disruptive], owners: [qe, sre]}
+  - {id: prod, env_class: prod, base_url: https://app.example.com, allowed_hosts: [app.example.com], allowed_safety_classes: [benign], owners: [sre]}

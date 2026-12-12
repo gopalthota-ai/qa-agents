@@ -1,0 +1,29 @@
+domain: A_functional
+capabilities:
+  - {id: unit, name: Unit testing, description: "Methods, functions and business logic in isolation.", priority_default: P0, applicability_signals: [{change_kinds: [code]}], supported_plugins: [pytest, vitest], evidence_types: [result]}
+  - {id: component, name: Component testing, description: "Individual modules and services.", priority_default: P1, applicability_signals: [{node_types: [Service, Package]}]}
+  - {id: integration, name: Integration testing, description: "Internal and external dependency integration.", priority_default: P0, applicability_signals: [{edge_types: [CALLS, DEPENDS_ON]}]}
+  - {id: api, name: API testing, description: "REST, GraphQL, gRPC and webhook behaviour.", priority_default: P0, applicability_signals: [{node_types: [Endpoint]}], supported_plugins: [playwright, schemathesis]}
+  - {id: contract, name: Contract testing, description: "Consumer-provider compatibility.", priority_default: P0, applicability_signals: [{node_types: [Contract, Endpoint]}], supported_plugins: [pact, schemathesis]}
+  - {id: e2e, name: End-to-end testing, description: "Complete business workflows across the stack.", priority_default: P0, applicability_signals: [{node_types: [UIRoute, Workflow]}], supported_plugins: [playwright]}
+  - {id: regression, name: Regression testing, description: "Preservation of existing functionality.", priority_default: P0, applicability_signals: [{change_kinds: [code, config, schema]}]}
+  - {id: smoke, name: Smoke testing, description: "Critical functionality verification after a build.", priority_default: P0}
+  - {id: sanity, name: Sanity testing, description: "Targeted verification of a specific change.", priority_default: P1}
+  - {id: exploratory, name: Exploratory testing, description: "Charter-driven search for unexpected behaviour.", priority_default: P1}
+  - {id: negative, name: Negative testing, description: "Invalid inputs and unsupported operations.", priority_default: P0}
+  - {id: boundary, name: Boundary value testing, description: "Limits, thresholds and extremes.", priority_default: P0}
+  - {id: state_transition, name: State transition testing, description: "Lifecycle and workflow transitions.", priority_default: P1, applicability_signals: [{node_types: [Workflow]}]}
+  - {id: decision_table, name: Decision table testing, description: "Complex business rules.", priority_default: P1, applicability_signals: [{node_types: [BusinessRule]}]}
+  - {id: combinatorial, name: Combinatorial testing, description: "Pairwise and configuration combinations.", priority_default: P1, applicability_signals: [{node_types: [FeatureFlag]}]}
+  - {id: property_based, name: Property-based testing, description: "Business invariants across generated inputs.", priority_default: P1, supported_plugins: [hypothesis, fast-check]}
+  - {id: model_based, name: Model-based testing, description: "Behaviour against an explicit model.", priority_default: P2}
+  - {id: metamorphic, name: Metamorphic testing, description: "Relations between transformed inputs and outputs.", priority_default: P2}
+  - {id: mutation, name: Mutation testing, description: "Effectiveness of existing assertions.", priority_default: P1, supported_plugins: [stryker, mutmut]}
+  - {id: differential, name: Differential testing, description: "Behavioural differences across implementations or versions.", priority_default: P1}
+  - {id: uat, name: User acceptance testing, description: "Business requirement validation by users.", priority_default: P1}
+  - {id: feature_interaction, name: Feature interaction testing, description: "Multiple flags and customizations interacting.", priority_default: P0, applicability_signals: [{node_types: [FeatureFlag]}]}
+  - {id: configuration_combination, name: Configuration combination testing, description: "Unsupported setting interactions.", priority_default: P0, applicability_signals: [{node_types: [FeatureFlag, Config]}]}
+  - {id: customer_customization, name: Customer customization compatibility, description: "Preservation of customer-specific functionality.", priority_default: P0, applicability_signals: [{cohort_attributes: [customization]}]}
+  - {id: long_running_workflow, name: Long-running workflow testing, description: "Workflows spanning hours or days.", priority_default: P1, applicability_signals: [{node_types: [Job, Workflow]}]}
+  - {id: test_data_quality, name: Test data quality validation, description: "Representativeness and isolation of test data.", priority_default: P0}
+  - {id: flakiness_detection, name: Flakiness detection, description: "Separating unreliable tests from product defects.", priority_default: P0}

@@ -1,0 +1,12 @@
+id: s008-background-job-retry change 'Adds retry loop without backoff to webhook worker' 'retry_timeout queue_performance idempotency'
+workflow: 
+fixture: examples/ref-app-py
+base_sha: TBD
+description: ""
+change: {kind: pr, path: fixtures/s008-background-job-retry change 'Adds retry loop without backoff to webhook worker' 'retry_timeout queue_performance idempotency'}
+golden:
+  mandatory_capabilities:
+
+  impact_nodes: []        # filled when the reference app lands (Phase 1)
+  seeded_defects: []
+safety_critical: false

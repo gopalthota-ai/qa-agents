@@ -1,0 +1,8 @@
+# Execution profiles (plan §12.3). Budgets are enforced by the gateway and orchestrator.
+profiles:
+  quick:    {tiers: [T1, T2], max_revisions: 0, auditor: never, token_budget: 60000,  wallclock_s: 300,  max_loaded_models: 1}
+  standard: {tiers: [T1, T2, T3, T4], max_revisions: 1, auditor: high_risk, token_budget: 400000, wallclock_s: 1800, max_loaded_models: 2}
+  deep:     {tiers: [T1, T2, T3, T4, T5], max_revisions: 2, auditor: always, token_budget: 1500000, wallclock_s: 7200, max_loaded_models: 2}
+  patch:    {tiers: [T1, T2, T3], max_revisions: 1, auditor: recommendation, token_budget: 300000, wallclock_s: 1800, max_loaded_models: 2}
+  release:  {tiers: [T1, T2, T3], max_revisions: 0, auditor: never, token_budget: 150000, wallclock_s: 900,  max_loaded_models: 1}
+  audit:    {tiers: [T1, T2, T3, T5], max_revisions: 1, auditor: always, token_budget: 800000, wallclock_s: 3600, max_loaded_models: 2}

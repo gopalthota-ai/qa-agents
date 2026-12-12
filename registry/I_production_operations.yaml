@@ -1,0 +1,12 @@
+domain: I_production_operations
+capabilities:
+  - {id: synthetic_monitoring, name: Synthetic monitoring, description: "Continuous critical workflow validation.", priority_default: P1, applicability_signals: [{node_types: [Workflow]}]}
+  - {id: observability, name: Observability testing, description: "Logs, metrics and traces for new paths.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Job]}], gate_template: observability}
+  - {id: alert_validation, name: Alert validation, description: "Correct alert triggering and routing.", priority_default: P1, applicability_signals: [{node_types: [Alert, SLO]}]}
+  - {id: slo_validation, name: SLO validation, description: "Service-level objectives.", priority_default: P0, applicability_signals: [{node_types: [SLO]}]}
+  - {id: production_verification, name: Production verification, description: "Controlled, read-only post-deployment checks.", priority_default: P0, safety_class: benign}
+  - {id: incident_replay, name: Incident replay, description: "Reproduction of historical failures.", priority_default: P1, applicability_signals: [{node_types: [Incident]}]}
+  - {id: operational_readiness, name: Operational readiness, description: "Runbooks, escalation and recovery procedures.", priority_default: P1, applicability_signals: [{node_types: [Runbook]}]}
+  - {id: infrastructure_testing, name: Infrastructure testing, description: "IaC and deployment configuration.", priority_default: P1, applicability_signals: [{node_types: [Deployment]}], supported_plugins: [checkov]}
+  - {id: customer_journey_monitoring, name: Customer journey monitoring, description: "End-to-end production health.", priority_default: P1}
+  - {id: finops, name: FinOps validation, description: "Infrastructure and operational cost regression.", priority_default: P2}

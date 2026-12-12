@@ -1,0 +1,14 @@
+# Core gates. States: PASS, FAIL, BLOCKED, NOT_RUN, NOT_APPLICABLE, WAIVED. Unexecuted or unverified never counts as PASS.
+gates:
+  - id: smoke
+    description: Smoke suite must pass on the candidate build.
+    applies_when: always
+    requires: {capability_ids: [smoke], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72, require_attested: true}
+    waivable: false
+    blocking: true
+  - id: regression_mandatory
+    description: Mandatory baseline + impacted regression results must pass.
+    applies_when: capability:regression:MANDATORY|RECOMMENDED
+    requires: {capability_ids: [regression], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72}
+    waivable: true
+    blocking: true

@@ -1,0 +1,27 @@
+domain: B_performance
+capabilities:
+  - {id: load, name: Load testing, description: "Expected production workloads.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Job]}], supported_plugins: [k6]}
+  - {id: stress, name: Stress testing, description: "Beyond supported capacity.", priority_default: P1, supported_plugins: [k6]}
+  - {id: spike, name: Spike testing, description: "Sudden traffic increases.", priority_default: P1, supported_plugins: [k6]}
+  - {id: soak, name: Soak testing, description: "Long-running workloads and resource leaks.", priority_default: P1, supported_plugins: [k6]}
+  - {id: volume, name: Volume testing, description: "Extremely large datasets.", priority_default: P1, applicability_signals: [{node_types: [Table]}]}
+  - {id: scalability, name: Scalability testing, description: "Horizontal and vertical scaling.", priority_default: P1}
+  - {id: capacity, name: Capacity testing, description: "Maximum sustainable workload.", priority_default: P1}
+  - {id: concurrency, name: Concurrency testing, description: "Simultaneous users and operations.", priority_default: P0}
+  - {id: contention, name: Contention testing, description: "Locks, threads and shared resources.", priority_default: P1, applicability_signals: [{node_types: [Table, Queue]}]}
+  - {id: benchmark, name: Benchmark testing, description: "Performance comparison across releases.", priority_default: P1}
+  - {id: perf_regression, name: Performance regression, description: "Degradation introduced by changes.", priority_default: P0}
+  - {id: cold_start, name: Cold-start testing, description: "Startup latency and initialization.", priority_default: P2}
+  - {id: cache_performance, name: Cache performance, description: "Cold and warm cache, invalidation, eviction.", priority_default: P1, applicability_signals: [{node_types: [Cache]}]}
+  - {id: database_performance, name: Database performance, description: "Queries, indexes and execution plans.", priority_default: P0, applicability_signals: [{node_types: [Table, Migration]}]}
+  - {id: queue_performance, name: Queue performance, description: "Backlogs, throughput and consumer lag.", priority_default: P1, applicability_signals: [{node_types: [Queue]}]}
+  - {id: noisy_neighbour, name: Noisy-neighbour testing, description: "One customer affecting others on shared infrastructure.", priority_default: P0, applicability_signals: [{node_types: [TenantBoundary]}]}
+  - {id: autoscaling, name: Autoscaling testing, description: "Scale-up and scale-down behaviour.", priority_default: P1}
+  - {id: resource_efficiency, name: Resource efficiency, description: "CPU, memory, storage, network and cost.", priority_default: P2}
+  - {id: memory_leak, name: Memory leak testing, description: "Long-running services and background jobs.", priority_default: P0, applicability_signals: [{node_types: [Service, Job]}]}
+  - {id: race_condition, name: Race condition testing, description: "Concurrent operations and shared state.", priority_default: P0}
+  - {id: deadlock_livelock, name: Deadlock and livelock testing, description: "Database and distributed processing reliability.", priority_default: P1, applicability_signals: [{node_types: [Table, Queue]}]}
+  - {id: clock_skew, name: Clock skew testing, description: "Tokens, certificates, scheduling and distributed events.", priority_default: P1, applicability_signals: [{node_types: [Role, Job]}]}
+  - {id: shadow_traffic, name: Shadow traffic testing, description: "Compare implementations without serving their responses.", priority_default: P1}
+  - {id: traffic_replay, name: Traffic replay testing, description: "Reproduce representative historical workloads safely.", priority_default: P1}
+  - {id: infra_capacity_failure, name: Infrastructure capacity failure, description: "Quotas, limits and unavailable resources.", priority_default: P1, applicability_signals: [{node_types: [Deployment]}]}

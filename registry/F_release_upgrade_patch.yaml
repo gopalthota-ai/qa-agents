@@ -1,0 +1,22 @@
+domain: F_release_upgrade_patch
+capabilities:
+  - {id: installation, name: Installation testing, description: "Fresh installations.", priority_default: P1}
+  - {id: upgrade, name: Upgrade testing, description: "Supported version transitions.", priority_default: P0, applicability_signals: [{node_types: [Migration, Release]}]}
+  - {id: downgrade, name: Downgrade testing, description: "Supported downgrade paths.", priority_default: P1}
+  - {id: rollback, name: Rollback testing, description: "Failed deployment recovery.", priority_default: P0, applicability_signals: [{node_types: [Migration, Deployment]}], gate_template: rollback}
+  - {id: backward_compatibility, name: Backward compatibility, description: "Existing customers and integrations.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Contract, Config]}]}
+  - {id: forward_compatibility, name: Forward compatibility, description: "Newer component interactions.", priority_default: P2}
+  - {id: mixed_version, name: Mixed-version testing, description: "Rolling deployments.", priority_default: P1, applicability_signals: [{node_types: [Service, Migration]}]}
+  - {id: patch, name: Patch testing, description: "Targeted fixes and related regressions.", priority_default: P0}
+  - {id: backport, name: Backport testing, description: "Branch-specific compatibility.", priority_default: P0}
+  - {id: cumulative_patch, name: Cumulative patch testing, description: "Interactions between multiple fixes.", priority_default: P1}
+  - {id: canary, name: Canary validation, description: "Limited customer rollout.", priority_default: P1}
+  - {id: blue_green, name: Blue-green deployment testing, description: "Environment switching.", priority_default: P2}
+  - {id: feature_flag_states, name: Feature flag testing, description: "Enabled, disabled and transitional states.", priority_default: P0, applicability_signals: [{node_types: [FeatureFlag]}]}
+  - {id: config_drift, name: Configuration drift testing, description: "Differences across environments.", priority_default: P1}
+  - {id: zero_downtime, name: Zero-downtime deployment testing, description: "Availability during deployment.", priority_default: P1}
+  - {id: dark_launch, name: Dark launch testing, description: "Validate before enabling for customers.", priority_default: P1, applicability_signals: [{node_types: [FeatureFlag]}]}
+  - {id: dependency_compatibility, name: Dependency compatibility testing, description: "Runtime, library and framework version combinations.", priority_default: P0, applicability_signals: [{change_kinds: [dependency]}]}
+  - {id: build_reproducibility, name: Build reproducibility testing, description: "Consistent artifacts across builds.", priority_default: P1, applicability_signals: [{change_kinds: [build]}]}
+  - {id: environment_parity, name: Test environment parity, description: "Staging versus production differences.", priority_default: P0}
+  - {id: api_consumer_impact, name: API consumer impact analysis, description: "Downstream integration breakage.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Contract]}], cross_listed: [A_functional, I_production_operations]}

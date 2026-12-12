@@ -1,0 +1,14 @@
+domain: E_data
+capabilities:
+  - {id: data_integrity, name: Data integrity testing, description: "Accuracy and consistency.", priority_default: P0, applicability_signals: [{node_types: [Table], edge_types: [WRITES]}]}
+  - {id: data_migration, name: Data migration testing, description: "Schema and data transformations.", priority_default: P0, applicability_signals: [{node_types: [Migration]}], gate_template: migration}
+  - {id: transaction, name: Transaction testing, description: "Atomicity, isolation and rollback.", priority_default: P0, applicability_signals: [{edge_types: [WRITES]}]}
+  - {id: replication, name: Replication testing, description: "Primary and replica consistency.", priority_default: P1}
+  - {id: eventual_consistency, name: Eventual consistency testing, description: "Distributed data convergence.", priority_default: P1, applicability_signals: [{node_types: [Event, Queue]}]}
+  - {id: reconciliation, name: Data reconciliation, description: "Source and destination comparison.", priority_default: P1}
+  - {id: corruption_recovery, name: Data corruption recovery, description: "Detection and recovery.", priority_default: P1}
+  - {id: retention, name: Data retention testing, description: "Archival and deletion policies.", priority_default: P1, applicability_signals: [{node_types: [SensitiveField]}]}
+  - {id: idempotency, name: Idempotency testing, description: "Duplicate requests and events.", priority_default: P0, applicability_signals: [{node_types: [Endpoint, Event]}]}
+  - {id: event_ordering, name: Event ordering testing, description: "Out-of-order and delayed events.", priority_default: P1, applicability_signals: [{node_types: [Event]}]}
+  - {id: data_lineage, name: Data lineage testing, description: "Transformations and provenance.", priority_default: P2}
+  - {id: multi_tenant_data, name: Multi-tenant data testing, description: "Partitioning and isolation.", priority_default: P0, applicability_signals: [{node_types: [TenantBoundary, Table]}]}

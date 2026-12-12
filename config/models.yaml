@@ -1,0 +1,31 @@
+# Model routing. Providers are adapters; agents never see them.
+# Initial testing: requests go to the shared endpoint you host (`shared`). Adopters point roles at their own
+# provider (local Ollama, LM Studio, vLLM, any OpenAI-compatible server) via workspace_overrides or
+# QA_MODEL_<ROLE>=provider/model. QA_LOCAL_ONLY=1 refuses any non-local provider.
+default_provider: local-ollama
+local_only: false
+cache: true
+
+providers:
+  local-ollama:
+    type: ollama
+    base_url: http://localhost:11434
+    concurrency: 1
+  shared:
+    # Your hosted Qwen endpoint (vLLM/Ollama behind an OpenAI-compatible API). Set QA_SHARED_BASE_URL at deploy.
+    type: openai_compat
+    base_url: http://shared-llm.internal:8000/v1
+    api_key_env: QA_SHARED_API_KEY
+    concurrency: 4
+    structured_output: true
+    local: false
+
+roles:
+  reasoning:  {provider: local-ollama, model: "qwen3:32b", num_ctx: 32768, think: true}
+  auditor:    {provider: local-ollama, model: "qwen3:32b", num_ctx: 32768, think: true}
+  code:       {provider: local-ollama, model: "qwen3-coder:30b", num_ctx: 65536}
+  classifier: {provider: local-ollama, model: "qwen3:8b", num_ctx: 16384, think: false}
+  embedding:  {provider: local-ollama, model: "qwen3-embedding"}
+  vision:     {provider: local-ollama, model: "qwen3-vl"}
+
+workspace_overrides: {}

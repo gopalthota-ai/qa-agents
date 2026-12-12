@@ -1,0 +1,19 @@
+{
+  "generated_at": 1797074727.0983942,
+  "provider": "local-ollama",
+  "n_per_model": 5,
+  "models": {
+    "qwen3-coder:30b": {
+      "validity": 1.0,
+      "p50_latency_ms": 2195,
+      "mean_tokens_per_s": 36.7,
+      "errors": []
+    },
+    "qwen3:8b": {
+      "validity": 1.0,
+      "p50_latency_ms": 14524,
+      "mean_tokens_per_s": 24.3,
+      "errors": []
+    }
+  }
+}

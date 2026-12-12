@@ -1,0 +1,12 @@
+id: s009-feature-doc-sso feature 'SSO login PRD before implementation' 'authentication authorization tenant_isolation observability'
+workflow: 
+fixture: examples/ref-app-py
+base_sha: TBD
+description: ""
+change: {kind: pr, path: fixtures/s009-feature-doc-sso feature 'SSO login PRD before implementation' 'authentication authorization tenant_isolation observability'}
+golden:
+  mandatory_capabilities:
+
+  impact_nodes: []        # filled when the reference app lands (Phase 1)
+  seeded_defects: []
+safety_critical: false

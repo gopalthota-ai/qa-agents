@@ -1,0 +1,13 @@
+domain: G_ux_compatibility
+capabilities:
+  - {id: accessibility, name: Accessibility testing, description: "WCAG and assistive technologies.", priority_default: P0, applicability_signals: [{node_types: [UIRoute, Component]}], supported_plugins: [axe]}
+  - {id: usability, name: Usability testing, description: "User experience and workflows.", priority_default: P1}
+  - {id: visual_regression, name: Visual regression, description: "Unintended UI changes.", priority_default: P1, applicability_signals: [{node_types: [UIRoute, Component]}], supported_plugins: [playwright]}
+  - {id: cross_browser, name: Cross-browser testing, description: "Chromium, Firefox, WebKit.", priority_default: P1, applicability_signals: [{node_types: [UIRoute]}], supported_plugins: [playwright]}
+  - {id: cross_platform, name: Cross-platform testing, description: "Operating systems and devices.", priority_default: P1}
+  - {id: responsive, name: Responsive testing, description: "Screen sizes and layouts.", priority_default: P1, applicability_signals: [{node_types: [Component]}]}
+  - {id: localization, name: Localization testing, description: "Translated content and regional behaviour.", priority_default: P1}
+  - {id: internationalization, name: Internationalization testing, description: "Unicode, currencies, time zones.", priority_default: P1}
+  - {id: mobile_network, name: Mobile network testing, description: "Slow and intermittent connectivity.", priority_default: P2}
+  - {id: client_compatibility, name: Client compatibility, description: "Supported SDKs and client versions.", priority_default: P1, applicability_signals: [{node_types: [Contract]}]}
+  - {id: offline, name: Offline testing, description: "Disconnected behaviour and synchronization.", priority_default: P2}

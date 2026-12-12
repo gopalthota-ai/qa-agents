@@ -1,0 +1,12 @@
+id: s005-feature-flag-checkout change 'New checkout behind feature flag' 'feature_flag_states feature_interaction dark_launch'
+workflow: 
+fixture: examples/ref-app-py
+base_sha: TBD
+description: ""
+change: {kind: pr, path: fixtures/s005-feature-flag-checkout change 'New checkout behind feature flag' 'feature_flag_states feature_interaction dark_launch'}
+golden:
+  mandatory_capabilities:
+
+  impact_nodes: []        # filled when the reference app lands (Phase 1)
+  seeded_defects: []
+safety_critical: false

@@ -1,0 +1,22 @@
+domain: D_security_privacy
+capabilities:
+  - {id: sast, name: SAST, description: "Static application security analysis.", priority_default: P0, applicability_signals: [{change_kinds: [code]}], supported_plugins: [semgrep, codeql]}
+  - {id: dast, name: DAST, description: "Dynamic application security analysis.", priority_default: P0, applicability_signals: [{node_types: [Endpoint]}], supported_plugins: [zap, nuclei]}
+  - {id: sca, name: SCA, description: "Third-party dependency vulnerabilities.", priority_default: P0, applicability_signals: [{change_kinds: [dependency]}], supported_plugins: [trivy]}
+  - {id: iast, name: IAST, description: "Runtime-assisted security analysis.", priority_default: P2}
+  - {id: pentest_planning, name: Penetration testing, description: "Authorized security validation planning.", priority_default: P1}
+  - {id: fuzz, name: Fuzz testing, description: "Unexpected and malformed inputs.", priority_default: P1, applicability_signals: [{node_types: [Endpoint]}], supported_plugins: [schemathesis]}
+  - {id: authentication, name: Authentication testing, description: "MFA, SSO, OAuth, session management.", priority_default: P0, applicability_signals: [{node_types: [Role, Permission], edge_types: [GUARDED_BY]}]}
+  - {id: authorization, name: Authorization testing, description: "RBAC, ABAC and privilege boundaries.", priority_default: P0, applicability_signals: [{node_types: [Permission, Role]}]}
+  - {id: tenant_isolation, name: Tenant isolation testing, description: "Cross-customer access and data leakage.", priority_default: P0, applicability_signals: [{node_types: [TenantBoundary], edge_types: [SCOPED_BY]}], gate_template: tenant_isolation}
+  - {id: api_security, name: API security testing, description: "OWASP API Security risks.", priority_default: P0, applicability_signals: [{node_types: [Endpoint]}]}
+  - {id: secrets_scanning, name: Secrets scanning, description: "Exposed credentials and tokens.", priority_default: P0, supported_plugins: [gitleaks]}
+  - {id: cryptography, name: Cryptographic testing, description: "Encryption and key management.", priority_default: P1}
+  - {id: infrastructure_security, name: Infrastructure security, description: "Cloud, container and network configuration.", priority_default: P1, applicability_signals: [{node_types: [Deployment]}], supported_plugins: [checkov, trivy]}
+  - {id: supply_chain, name: Supply chain security, description: "Build integrity, SBOM and dependencies.", priority_default: P1, applicability_signals: [{change_kinds: [dependency, build]}]}
+  - {id: privacy, name: Privacy testing, description: "PII exposure, consent and retention.", priority_default: P0, applicability_signals: [{node_types: [SensitiveField]}]}
+  - {id: abuse_case, name: Abuse-case testing, description: "Misuse of legitimate functionality.", priority_default: P1}
+  - {id: business_logic_security, name: Business logic security, description: "Bypassing business restrictions.", priority_default: P1, applicability_signals: [{node_types: [BusinessRule]}]}
+  - {id: compliance_validation, name: Compliance validation, description: "Applicable regulatory and organizational controls.", priority_default: P1}
+  - {id: data_sovereignty, name: Data sovereignty validation, description: "Regional storage and processing restrictions.", priority_default: P1, applicability_signals: [{node_types: [Region], cohort_attributes: [compliance]}]}
+  - {id: ai_adversarial, name: AI adversarial evaluation, description: "Behaviour under adversarial inputs.", priority_default: P1, applicability_signals: [{node_types: [LLMCall]}], cross_listed: [H_ai_agentic]}

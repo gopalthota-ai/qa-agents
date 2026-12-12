@@ -1,0 +1,24 @@
+domain: C_chaos_resilience
+defaults: {safety_class: disruptive}
+capabilities:
+  - {id: chaos_experiment, name: Chaos engineering, description: "Controlled disruption to validate resilience.", priority_default: P0, applicability_signals: [{node_types: [Dependency, Service]}], supported_plugins: [toxiproxy, testcontainers, chaos-mesh, litmus]}
+  - {id: fault_injection, name: Fault injection, description: "Failures at selected system boundaries.", priority_default: P0, supported_plugins: [toxiproxy, testcontainers]}
+  - {id: failover, name: Failover testing, description: "Primary-to-secondary transitions.", priority_default: P1, applicability_signals: [{node_types: [Database, Region]}]}
+  - {id: recovery, name: Recovery testing, description: "Recovery following failures.", priority_default: P0}
+  - {id: disaster_recovery, name: Disaster recovery testing, description: "Regional or infrastructure-level outages.", priority_default: P1, safety_class: destructive}
+  - {id: high_availability, name: High availability testing, description: "Continuity during component failures.", priority_default: P1}
+  - {id: network_partition, name: Network partition testing, description: "Communication failures between services.", priority_default: P1, supported_plugins: [toxiproxy]}
+  - {id: network_degradation, name: Network degradation, description: "Latency, packet loss, intermittent connectivity.", priority_default: P0, supported_plugins: [toxiproxy]}
+  - {id: dependency_failure, name: Dependency failure testing, description: "External and internal service unavailability.", priority_default: P0, applicability_signals: [{node_types: [Dependency]}]}
+  - {id: resource_exhaustion, name: Resource exhaustion, description: "CPU, memory, disk and connection pool limits.", priority_default: P1}
+  - {id: cascading_failure, name: Cascading failure testing, description: "Failure propagation across dependencies.", priority_default: P1}
+  - {id: retry_timeout, name: Retry and timeout testing, description: "Retry storms, backoff and timeout handling.", priority_default: P0}
+  - {id: circuit_breaker, name: Circuit breaker testing, description: "Isolation and recovery behaviour.", priority_default: P1}
+  - {id: graceful_degradation, name: Graceful degradation, description: "Reduced functionality without total failure.", priority_default: P1}
+  - {id: split_brain, name: Split-brain testing, description: "Conflicting distributed leaders.", priority_default: P2}
+  - {id: backup_restore, name: Backup and restore testing, description: "Recoverability and data integrity.", priority_default: P1, safety_class: benign}
+  - {id: self_healing, name: Self-healing validation, description: "Automatic recovery mechanisms.", priority_default: P1}
+  - {id: business_continuity, name: Business continuity testing, description: "Critical customer workflows during outages.", priority_default: P1}
+  - {id: deterministic_simulation, name: Deterministic simulation testing, description: "Reproduce distributed-system failures reliably.", priority_default: P1, safety_class: benign}
+  - {id: linearizability, name: Linearizability testing, description: "Distributed consistency guarantees.", priority_default: P1, safety_class: benign, cross_listed: [E_data]}
+  - {id: certificate_rotation, name: Certificate and credential rotation, description: "Rotation without outages.", priority_default: P1}
