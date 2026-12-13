@@ -1,0 +1,42 @@
+name: qa-agents
+description: Evidence-based quality engineering for a pull request - impact, applicability, test design, optional sandboxed execution and release gate.
+inputs:
+  product: {description: Product id in the qa-agents workspace, default: app}
+  base: {description: Base ref (default the PR base), default: ""}
+  head: {description: Head ref, default: HEAD}
+  publish-comment: {description: Post the quality package as a PR comment, default: "false"}
+  automate: {description: Generate and execute tests in the sandbox (needs Docker on the runner), default: "false"}
+  plugins: {description: Space-separated plugins for --automate, default: "pytest vitest semgrep gitleaks"}
+  release-gate: {description: Fail the job unless the release decision is RELEASE, default: "false"}
+  packs: {description: Space-separated policy packs, default: ""}
+  qa-agents-ref: {description: Git ref of qa-agents to install, default: main}
+  qa-agents-repo: {description: Repository to install qa-agents from, default: "https://github.com/gopalthota-ai/qa-agents"}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: {python-version: "3.12"}
+    - name: Install qa-agents
+      shell: bash
+      run: |
+        python -m pip install --quiet uv
+        uv tool install --quiet "qa-agents[analyzers] @ git+${{ inputs.qa-agents-repo }}@${{ inputs.qa-agents-ref }}"
+    - name: Analyze
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        QA_WORKSPACE: ${{ runner.temp }}/qa
+      run: |
+        BASE="${{ inputs.base }}"; [ -z "$BASE" ] && BASE="origin/${{ github.base_ref || 'main' }}"
+        git fetch --quiet origin "${BASE#origin/}" || true
+        ARGS=(--product "${{ inputs.product }}" --repo . --base "$BASE" --head "${{ inputs.head }}")
+        [ "${{ inputs.publish-comment }}" = "true" ] && [ -n "${{ github.event.pull_request.number }}" ] && ARGS+=(--pr "${{ github.event.pull_request.number }}" --publish)
+        if [ "${{ inputs.automate }}" = "true" ]; then ARGS+=(--automate); for p in ${{ inputs.plugins }}; do ARGS+=(--plugin "$p"); done; fi
+        if [ "${{ inputs.release-gate }}" = "true" ]; then ARGS+=(--release-gate); for p in ${{ inputs.packs }}; do ARGS+=(--pack "$p"); done; fi
+        qa ci run "${ARGS[@]}"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: qa-agents-reports
+        path: ${{ runner.temp }}/qa/products/**
+        if-no-files-found: ignore

@@ -1,0 +1,13 @@
+.git
+.venv
+**/__pycache__
+**/.pytest_cache
+.qa
+.qa-server
+.bench-ws
+tests/.tmp-docker-ws
+web/node_modules
+web/dist
+examples/*/node_modules
+examples/*/uv.lock
+*.pyc

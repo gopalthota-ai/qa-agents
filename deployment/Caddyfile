@@ -1,0 +1,22 @@
+# TLS certificates are obtained automatically once DNS points at this host.
+www.aiagentgalaxy.ai {
+	redir https://aiagentgalaxy.ai{uri} permanent
+}
+
+aiagentgalaxy.ai {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+		-Server
+	}
+	request_body {
+		max_size 5MB
+	}
+	# The QA agent: API, web UI and the portal shell are served by one container today.
+	# A future agent adds e.g.:  handle /agents/<id>/* { reverse_proxy <id>:8080 }  and an entry in portal/agents.json.
+	reverse_proxy qa:8080
+}

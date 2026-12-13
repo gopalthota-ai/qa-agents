@@ -1,0 +1,39 @@
+# aiagentgalaxy.ai: Caddy (TLS, reverse proxy) in front of the QA agent. Other agents are added as services and routes.
+# Run from this folder:  docker compose up -d --build
+services:
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [qa]
+
+  qa:
+    build: {context: .., dockerfile: deployment/Dockerfile}
+    restart: unless-stopped
+    environment:
+      QA_API_ROOT: /data
+      QA_PORTAL: "1"
+      QA_API_EXECUTION: ${QA_API_EXECUTION:-disabled}     # see README before enabling
+      QA_API_GIT_HOSTS: github.com,gitlab.com,bitbucket.org
+      QA_API_MAX_JOBS: "2"
+      QA_SHARED_BASE_URL: ${QA_SHARED_BASE_URL:-}           # OpenAI-compatible endpoint serving the platform's models
+      QA_SHARED_API_KEY: ${QA_SHARED_API_KEY:-}
+    volumes: ["qa-data:/data"]
+    expose: ["8080"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+
+  ollama:                       # optional: local models on the same host (`docker compose --profile models up -d`)
+    image: ollama/ollama:latest
+    profiles: ["models"]
+    restart: unless-stopped
+    volumes: ["ollama:/root/.ollama"]
+    expose: ["11434"]
+
+volumes: {caddy-data: {}, caddy-config: {}, qa-data: {}, ollama: {}}

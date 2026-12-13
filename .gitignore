@@ -14,3 +14,8 @@ node_modules/
 
 # lock files created by running a reference app locally; the sandbox builds from pyproject/requirements
 examples/*/uv.lock
+
+# web UI build outputs
+web/node_modules/
+web/dist/
+.qa-server/

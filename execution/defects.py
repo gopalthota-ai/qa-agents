@@ -8,10 +8,11 @@ from pathlib import Path
 import yaml
 
 from intelligence.graph.model import EdgeType
+from qa_core.paths import DATA
 from qa_core.schemas import Defect, ExecutionResult, FailureClass, FailureClassification
 from qa_core.security.redact import redact
 
-DEFAULT_POLICY = Path(__file__).resolve().parents[1] / "policies" / "defects.yaml"
+DEFAULT_POLICY = DATA / "policies" / "defects.yaml"
 
 
 def load_severity_policy(path: Path | None = None) -> dict[str, str]:

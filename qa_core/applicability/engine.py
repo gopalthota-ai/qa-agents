@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.graph.store import GraphStore
 from intelligence.impact import ImpactResult
+from qa_core.paths import DATA
 from qa_core.schemas import (
     ApplicabilityDecision,
     ApplicabilityMatrix,
@@ -29,7 +30,7 @@ from qa_core.schemas import (
 from qa_core.schemas.applicability import STRENGTH
 from qa_core.schemas.planning import ChangeSet, CohortAnalysis, RiskAssessment
 
-DEFAULT_POLICY = Path(__file__).resolve().parents[2] / "policies" / "applicability.yaml"
+DEFAULT_POLICY = DATA / "policies" / "applicability.yaml"
 JOB_RE = re.compile(r"(worker|job|task|cron|queue|celery|scheduler|consumer|webhook)", re.IGNORECASE)
 QUEUE_PKGS = {"celery", "kafka", "kafka-python", "confluent-kafka", "pika", "boto3", "redis", "rq", "dramatiq", "bullmq", "amqplib", "kafkajs"}
 EVENT_WORDS = re.compile(r"(event|publish|emit|subscribe|consume|webhook)", re.IGNORECASE)

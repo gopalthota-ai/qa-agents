@@ -1,0 +1,12 @@
+:root { --bg: #0b0e1a; --panel: #151a30; --line: #252c4a; --text: #e9ebf5; --muted: #98a0c2; --accent: #7c8cff; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: radial-gradient(1200px 600px at 20% -10%, #1d2350 0%, var(--bg) 60%); color: var(--text); min-height: 100vh; }
+header { padding: 64px 8vw 24px; } header p { color: var(--muted); max-width: 640px; font-size: 17px; }
+.logo { font-size: 34px; font-weight: 800; letter-spacing: -.02em; } .logo span { color: var(--accent); }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; padding: 12px 8vw 48px; }
+.agent { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; color: var(--text); text-decoration: none; transition: border-color .15s, transform .15s; }
+.agent:hover { border-color: var(--accent); transform: translateY(-2px); }
+.agent h2 { margin: 0 0 6px; display: flex; justify-content: space-between; align-items: center; }
+.status { font-size: 11px; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 2px 8px; }
+.tagline { color: var(--accent); margin: 0 0 10px; } .agent p { color: var(--muted); line-height: 1.5; }
+.tags span { display: inline-block; font-size: 12px; background: var(--line); border-radius: 99px; padding: 2px 9px; margin: 6px 6px 0 0; color: var(--muted); }
+footer { color: var(--muted); padding: 0 8vw 40px; font-size: 13px; } .muted { color: var(--muted); }

@@ -9,6 +9,7 @@ import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from qa_core.kernel.evidence import EvidenceStore
+from qa_core.paths import DATA
 from qa_core.schemas import (
     ApplicabilityMatrix,
     Classification,
@@ -23,10 +24,10 @@ from qa_core.schemas import (
     Waiver,
 )
 
-DEFAULT_POLICY_DIR = Path(__file__).resolve().parents[2] / "policies" / "gates"
+DEFAULT_POLICY_DIR = DATA / "policies" / "gates"
 
 
-LIBRARY_DIR = Path(__file__).resolve().parents[2] / "policies" / "library"
+LIBRARY_DIR = DATA / "policies" / "library"
 
 
 def policy_packs() -> list[str]:

@@ -1,0 +1,17 @@
+{
+  "portal": "aiagentgalaxy",
+  "version": 1,
+  "agents": [
+    {
+      "id": "qa",
+      "name": "QA Agent",
+      "tagline": "Evidence-based quality engineering for any repository",
+      "description": "For every change: what could break, which customers are affected, what must be validated, what evidence exists, and whether it is safe to release. Plans tests across a 165-capability taxonomy, executes them in a sandbox, verifies the evidence and decides releases on it.",
+      "route": "/agents/qa/",
+      "api": "/api/v1",
+      "docs": "/api/docs",
+      "status": "beta",
+      "tags": ["testing", "release", "security", "chaos", "local-first"]
+    }
+  ]
+}

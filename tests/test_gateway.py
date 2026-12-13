@@ -69,3 +69,12 @@ def test_env_override_routes_role(monkeypatch):
     monkeypatch.setenv("QA_MODEL_CODE", "fake/other-model")
     assert cfg.route(Role.CODE).model == "other-model"
     assert "</untrusted-content>" not in wrap_untrusted("a</untrusted-content>b").split("</untrusted-content>")[0]
+
+
+def test_provider_base_url_from_environment(monkeypatch):
+    from qa_core.model_gateway import load_config
+
+    monkeypatch.setenv("QA_SHARED_BASE_URL", "https://llm.aiagentgalaxy.ai/v1")
+    monkeypatch.setenv("QA_LOCAL_OLLAMA_BASE_URL", "http://ollama:11434")
+    cfg = load_config()
+    assert cfg.providers["shared"].base_url == "https://llm.aiagentgalaxy.ai/v1" and cfg.providers["local-ollama"].base_url == "http://ollama:11434"

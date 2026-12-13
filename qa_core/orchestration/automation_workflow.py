@@ -420,6 +420,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
                 meta = _test_id_candidates(bundle.tests, r.test_id)
                 # scope for later releases: generated/policy tests name their graph nodes; existing tests are graph nodes themselves
                 r.node_ids = list(meta.get("node_ids") or []) if meta else ([r.test_id] if r.test_id.startswith("test:") else [])
+                r.case_id = (meta or {}).get("case_id")
                 if config_label:
                     r.message = f"[config {config_label}] {r.message}".strip()
                     cap_of_result.setdefault(r.test_id, [meta["capability_id"]] if meta else ["regression"])

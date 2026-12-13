@@ -13,16 +13,13 @@ by any team against their own repositories, frameworks, trackers and environment
 
 ## Status
 
-**Phase 5 complete (V1 scope).** Phases 0–3 delivered the MVP: secure execution kernel, product intelligence
-(`docs/intelligence.md`), quality planning (`docs/planning.md`) and sandboxed automation & regression execution
-(`docs/automation.md`). Try it: `docs/mvp-demo.md` catches a seeded cross-tenant leak end to end in about ten minutes.
-Phase 4 (`docs/enterprise-execution.md`) runs the product itself in the sandbox: k6 against SLOs, Toxiproxy chaos under
-the Safety Controller, Semgrep/Gitleaks/Trivy/ZAP, Schemathesis, migration round trips, the tenancy matrix, Promptfoo
-AI guardrails and the executable patch workflow. Phase 5 (`docs/governance.md`) decides releases on that evidence:
-freshness per candidate build, policy packs, waivers, replayable release records, the defect ledger with sandboxed fix
-verification, human and broker-supervised browser execution, an allowlisting egress proxy, read-only production
-verification and the continuous workflow. Phase 6 (open-source product, web UI, aiagentgalaxy.ai) is next. See
-`docs/plan.md` for the approved architecture and roadmap.
+**All seven phases are implemented.** Phases 0–3 delivered the MVP: secure execution kernel, product intelligence,
+quality planning and sandboxed automation (`docs/automation.md`; try `docs/mvp-demo.md`). Phase 4 runs the product itself
+in the sandbox (`docs/enterprise-execution.md`). Phase 5 decides releases on that evidence (`docs/governance.md`).
+Phase 6 makes it a product (`docs/platform.md`): REST API, web UI, the aiagentgalaxy.ai portal shell, Python SDK, MCP
+server, GitHub Action, TestRail/Xray/Zephyr/Confluence/Jira integrations, out-of-process plugins with a certification
+suite, a second reference app (TypeScript), portability runs, and release engineering (SBOM, license review, signing).
+Install: `docs/install.md`. Hosting: `deployment/README.md`. Open maintainer decisions are listed in `docs/platform.md`.
 
 ## Principles
 
@@ -62,9 +59,12 @@ uv run pytest
 | `plugins/` | Testing plugins (pytest, Vitest, Playwright, k6, Toxiproxy chaos, Semgrep, Gitleaks, Trivy, ZAP, Schemathesis, migrations, Promptfoo) and the plugin SDK |
 | `execution/` | Failure classifier, repair diff checker, verifier (v2: manual evidence), defect ledger, TestEdit store, manual and browser executors |
 | `integrations/` | GitHub PRs and issues, Jira; file tracker by default |
-| `apps/cli` | `qa` command line |
+| `apps/cli`, `apps/api`, `apps/mcp` | `qa` command line, REST API, MCP server |
+| `web/`, `portal/` | Web UI (React) served at `/agents/qa/`; aiagentgalaxy.ai portal shell |
+| `qa_agents_client/` | Python SDK |
+| `deployment/` | Container image, compose stack, Caddy, hosting guide |
 | `benchmarks/` | Dev, validation and held-out scenario suites and baselines |
-| `examples/` | Reference applications used for tutorials and benchmarks |
+| `examples/` | Reference apps (Python, TypeScript), example cohorts, example third-party plugin |
 
 ## License
 

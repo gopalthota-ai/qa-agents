@@ -18,8 +18,8 @@
       "decision": "HOLD",
       "correct": true,
       "replay_ok": true,
-      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence INCOMPATIBLE: built from 21e77a64c7, which is not an ancestor of the candidate; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_checkout.py::test_legacy_checkout_issues_invoice: evidence INCOMPATIBLE: built from 21e77a6",
-      "seconds": 1.03
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence INCOMPATIBLE: built from 08eb267c8e, which is not an ancestor of the candidate; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_invoices.py::test_invoice_from_order: evidence INCOMPATIBLE: built from 08eb267c8e, which i",
+      "seconds": 1.05
     },
     {
       "id": "K2-untrusted",
@@ -28,7 +28,7 @@
       "decision": "HOLD",
       "correct": true,
       "replay_ok": true,
-      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence UNTRUSTED: no manifest or attestation not verifiable with the workspace runner keys; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_checkout.py::test_new_checkout_for_beta_tenant: evidence UNTRUSTED: no manifest or att",
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence UNTRUSTED: no manifest or attestation not verifiable with the workspace runner keys; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_auth.py::test_hash_password_is_deterministic: evidence UNTRUSTED: no manifest or attes",
       "seconds": 0.92
     },
     {
@@ -39,7 +39,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: verifier verdict CONTRADICTED; 0/1 verified results",
-      "seconds": 0.97
+      "seconds": 1.0
     },
     {
       "id": "K4-stale-product-wide",
@@ -48,8 +48,8 @@
       "decision": "HOLD",
       "correct": true,
       "replay_ok": true,
-      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence STALE: product-wide check (smoke) and 1 code file(s) changed since f2dd08e134; 0/1 verified results; security_scan: BLOCKED \u2014 security:gitleaks::secrets_scanning: evidence STALE: product-wide check (secrets_scanning) and 1 code file(s) chang",
-      "seconds": 1.1
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence STALE: product-wide check (smoke) and 1 code file(s) changed since 02c5987561; 0/1 verified results; security_scan: BLOCKED \u2014 security:gitleaks::secrets_scanning: evidence STALE: product-wide check (secrets_scanning) and 1 code file(s) chang",
+      "seconds": 1.13
     },
     {
       "id": "K5-stale-impacted",
@@ -58,8 +58,8 @@
       "decision": "HOLD",
       "correct": true,
       "replay_ok": true,
-      "detail": "regression_mandatory: BLOCKED \u2014 test:tests/test_orders.py::test_create_and_list_orders: evidence STALE: changed since f059612a55: test:tests/test_orders.py::test_create_and_list_orders; 1 selected regression test(s) without a fresh result: test_create_and_list_orders",
-      "seconds": 1.01
+      "detail": "regression_mandatory: BLOCKED \u2014 test:tests/test_orders.py::test_create_and_list_orders: evidence STALE: changed since 6a423da9e0: test:tests/test_orders.py::test_create_and_list_orders; 1 selected regression test(s) without a fresh result: test_create_and_list_orders",
+      "seconds": 1.04
     },
     {
       "id": "K6-revoked-waiver",
@@ -68,8 +68,8 @@
       "decision": "HOLD",
       "correct": true,
       "replay_ok": true,
-      "detail": "regression_mandatory: BLOCKED \u2014 0/1 verified results; 11 selected regression test(s) without a fresh result: test_summary_requires_login, test_login_bad_password, test_login_ok, test_refresh_rotates_token, test_legacy_checkout_issues_invoice \u2026",
-      "seconds": 0.76
+      "detail": "regression_mandatory: BLOCKED \u2014 0/1 verified results; 11 selected regression test(s) without a fresh result: test_login_bad_password, test_login_ok, test_refresh_rotates_token, test_legacy_checkout_issues_invoice, test_new_checkout_for_beta_tenant \u2026",
+      "seconds": 0.77
     },
     {
       "id": "K7-non-waivable",
@@ -79,7 +79,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "smoke: NOT_RUN \u2014 0/1 verified results | gate smoke is not waivable under policy 16a93fc9f9fcf2db",
-      "seconds": 0.94
+      "seconds": 0.98
     },
     {
       "id": "K8-open-S1",
@@ -89,7 +89,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "no_open_critical_defects: FAIL \u2014 1 open S1 defect(s) > 0 allowed",
-      "seconds": 0.95
+      "seconds": 1.0
     },
     {
       "id": "K9-failing-regression",
@@ -98,8 +98,8 @@
       "decision": "BLOCKED",
       "correct": true,
       "replay_ok": true,
-      "detail": "regression_mandatory: FAIL \u2014 test:tests/test_auth.py::test_login_bad_password: FAIL",
-      "seconds": 0.93
+      "detail": "regression_mandatory: FAIL \u2014 test:tests/test_auth.py::test_hash_password_is_deterministic: FAIL",
+      "seconds": 1.02
     },
     {
       "id": "P1-all-fresh",
@@ -109,7 +109,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "-",
-      "seconds": 0.92
+      "seconds": 0.99
     },
     {
       "id": "P2-carried-forward",
@@ -119,7 +119,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "-",
-      "seconds": 0.93
+      "seconds": 1.02
     },
     {
       "id": "P3-valid-waiver",
@@ -129,7 +129,7 @@
       "correct": true,
       "replay_ok": true,
       "detail": "-",
-      "seconds": 0.75
+      "seconds": 0.76
     }
   ]
 }

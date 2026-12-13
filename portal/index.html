@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>aiagentgalaxy · agents that do real work</title>
+  <meta name="description" content="A gallery of specialised AI agents. Each agent is a workflow with its own API and evidence." />
+  <link rel="stylesheet" href="/portal.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">ai<span>agent</span>galaxy</div>
+    <p>Specialised agents, each a workflow with its own API, audit trail and evidence.</p>
+  </header>
+  <main id="agents" aria-live="polite"><p class="muted">Loading agents…</p></main>
+  <footer>Agents are listed from <code>/portal/agents.json</code>. Adding an agent is a manifest entry and a route, not a portal change.</footer>
+  <script>
+    // No framework: the portal only renders the manifest. Text is inserted with textContent (no HTML injection from the manifest).
+    fetch("/portal/agents.json").then(r => r.json()).then(m => {
+      const root = document.getElementById("agents"); root.textContent = "";
+      for (const a of m.agents || []) {
+        const card = document.createElement("a"); card.className = "agent"; card.href = a.route;
+        const h = document.createElement("h2"); h.textContent = a.name;
+        const s = document.createElement("span"); s.className = "status"; s.textContent = a.status || ""; h.appendChild(s);
+        const t = document.createElement("p"); t.className = "tagline"; t.textContent = a.tagline || "";
+        const d = document.createElement("p"); d.textContent = a.description || "";
+        const tags = document.createElement("div"); tags.className = "tags";
+        for (const tag of a.tags || []) { const x = document.createElement("span"); x.textContent = tag; tags.appendChild(x); }
+        card.append(h, t, d, tags); root.appendChild(card);
+      }
+    }).catch(() => { document.getElementById("agents").textContent = "Agents are unavailable right now."; });
+  </script>
+</body>
+</html>

@@ -5,9 +5,10 @@ from pathlib import Path
 
 import yaml
 
+from qa_core.paths import DATA
 from qa_core.schemas.registry import Domain, QualityCapability, Registry
 
-DEFAULT_REGISTRY_DIR = Path(__file__).resolve().parents[2] / "registry"
+DEFAULT_REGISTRY_DIR = DATA / "registry"
 
 
 class RegistryError(ValueError):

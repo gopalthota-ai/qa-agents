@@ -2,6 +2,7 @@
 resolution statistics that feed the dependency-resolution confidence score (plan §3.3)."""
 from __future__ import annotations
 
+import posixpath
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -247,8 +248,7 @@ class Resolver:
     def _ts_module_for(self, from_path: str, source: str) -> str | None:
         if not source.startswith("."):
             return None
-        base = (Path(from_path).parent / source).as_posix()
-        base = str(Path(base))  # normalizes ../
+        base = posixpath.normpath((Path(from_path).parent / source).as_posix())  # collapses ../ (pathlib does not)
         cands = [base, *[base + e for e in TS_EXTS], *[f"{base}/index{e}" for e in TS_EXTS]]
         for c in cands:
             key = str(Path(c).with_suffix("")) if Path(c).suffix in TS_EXTS else c

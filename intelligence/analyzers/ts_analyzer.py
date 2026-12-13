@@ -9,6 +9,7 @@ from intelligence.graph.model import Edge, EdgeType, Node, NodeType
 from qa_core.schemas.common import Provenance
 
 from .base import FileAnalysis, HttpRef, Ref
+from .sqltext import looks_like_sql, mentions_tenant, tables_in
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$|(^|/)(__tests__|e2e|tests?)/")
@@ -40,6 +41,18 @@ def _child(node, field: str):
     return node.child_by_field_name(field)
 
 
+AUTH_MW = re.compile(r"(auth|login|session|requireuser|ensureloggedin|jwt|passport|bearer|verifytoken)", re.IGNORECASE)
+TENANT_MW = re.compile(r"(tenant|organi[sz]ation|orgscope|workspace|accountscope)", re.IGNORECASE)
+ROLE_MW = re.compile(r"(role|authori[sz]e|permit|can|allow)", re.IGNORECASE)
+TENANT_BOUNDARY, AUTH_BOUNDARY = "boundary:tenant", "boundary:auth"
+FLAG_FUNCS = {"isEnabled", "isFeatureEnabled", "featureEnabled", "flagEnabled", "useFlag", "useFeatureFlag", "getFlag", "variation", "isActive"}
+OUTBOUND = {"fetch", "axios", "got", "ky", "undici", "request"}
+ENV_READ = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[['\"]([A-Z][A-Z0-9_]*)['\"]\]")
+ENV_URL = re.compile(r"_(SERVICE_)?(URL|URI|HOST|HOSTNAME|ENDPOINT|BASE_URL|ADDR|ADDRESS|DSN)$")
+LLM_ENV = re.compile(r"(LLM|OPENAI|ANTHROPIC|OLLAMA|GEMINI|MISTRAL|COHERE|BEDROCK|VERTEX|AZURE_AI|INFERENCE|CHAT_?MODEL|EMBEDDING)", re.IGNORECASE)
+TEST_HTTP_RECEIVERS = ("request", "api", "client", "http", "supertest", "agent")
+
+
 def _path_pattern(raw: str) -> str:
     s = raw.strip("`'\"")
     s = re.sub(r"^\$\{[^}]*\}", "", s)             # strip `${this.baseUrl}` prefix
@@ -51,6 +64,7 @@ def _path_pattern(raw: str) -> str:
 
 class _TS:
     def __init__(self, fa: FileAnalysis, rel: str, src: bytes, lang: str):
+        self._env_stack: list[list[str]] = []
         self.fa, self.rel, self.src, self.lang = fa, rel, src, lang
         self.mod = module_id_for(rel)
         self.scope: list[str] = []
@@ -125,8 +139,38 @@ class _TS:
                 return
         if t == "call_expression" and self._call(n):
             return
+        if t in ("string", "template_string"):
+            self._sql(n)
+            return
         for ch in n.children:
             self._walk(ch)
+
+    def _sql(self, n) -> None:
+        """SQL in string literals -> table reads/writes from the enclosing function (same rules as the Python analyzer)."""
+        text = _text(n, self.src)[1:-1]
+        if not looks_like_sql(text):
+            return
+        reads, writes = tables_in(text)
+        owner = self.current()
+        for t, et in [*((t, EdgeType.READS) for t in reads), *((t, EdgeType.WRITES) for t in writes)]:
+            self.node(Node(id=f"table:{t}", type=NodeType.TABLE, name=t))
+            self.edge(owner, f"table:{t}", et, 0.8, tenant_filter=mentions_tenant(text))
+
+    def _middleware(self, args) -> tuple[bool, bool, list[str]]:
+        """Express-style middleware between the path and the handler: authentication, tenant scoping, required roles."""
+        auth = tenant = False
+        roles: list[str] = []
+        for a in args:
+            name = _text(a, self.src)
+            head = name.split("(", 1)[0]
+            if TENANT_MW.search(head):
+                tenant = auth = True
+            elif AUTH_MW.search(head):
+                auth = True
+            if a.type == "call_expression" and ROLE_MW.search(head):
+                roles += re.findall(r"['\"]([A-Za-z_][\w-]*)['\"]", name)
+                auth = True
+        return auth, tenant, roles
 
     def _import(self, n) -> None:
         srcnode = _child(n, "source")
@@ -202,8 +246,10 @@ class _TS:
             owner = sid
         self.scope.append(name)
         body = _child(fn, "body")
+        self._env_stack.append([a or b for a, b in ENV_READ.findall(_text(fn, self.src))])
         for ch in (body.children if body is not None else fn.children):
             self._walk(ch)
+        self._env_stack.pop()
         self.scope.pop()
         del owner
 
@@ -237,6 +283,20 @@ class _TS:
         arglist = [a for a in (args.children if args else []) if a.type not in ("(", ")", ",")]
         line = n.start_point[0] + 1
         owner = self.current()
+        # feature flags: isEnabled("bulk_edit", tenant)
+        if parts[-1] in FLAG_FUNCS and arglist and arglist[0].type == "string":
+            flag = _text(arglist[0], self.src).strip("'\"`")
+            self.node(Node(id=f"flag:{flag}", type=NodeType.FLAG, name=flag))
+            self.edge(owner, f"flag:{flag}", EdgeType.GUARDED_BY, 0.9)
+        # outbound calls to another system from a function that reads its address from the environment
+        if (parts[0].rstrip("()") in OUTBOUND or parts[-1] == "fetch") and self._env_stack and self._env_stack[-1] and owner.startswith("symbol:"):
+            envs = self._env_stack[-1]
+            env = next((v for v in envs if ENV_URL.search(v)), envs[0])
+            dname = re.sub(r"[^a-z0-9]+", "_", ENV_URL.sub("", env).lower()).strip("_") or "service"
+            dep = f"dependency:{dname}"
+            self.node(Node(id=dep, type=NodeType.DEPENDENCY, name=dname, attrs={"kind": "llm" if LLM_ENV.search(env) else "http", "client": parts[0].rstrip("()"),
+                                                                              "env": env, "line": line}))
+            self.edge(owner, dep, EdgeType.CALLS, 0.8, external=True)
         # tests
         if parts and parts[-1] in ("describe", "it", "test") and arglist and arglist[0].type in ("string", "template_string"):
             title = _text(arglist[0], self.src).strip("'\"`")
@@ -279,9 +339,18 @@ class _TS:
             handler = owner
             if len(arglist) > 1 and arglist[-1].type == "identifier":
                 handler = self.local_defs.get(_text(arglist[-1], self.src), owner)
-            self.node(Node(id=eid, type=NodeType.ENDPOINT, name=f"{method} {path}", path=self.rel, lang=self.lang, tier=1,
-                           attrs={"method": method, "path": path, "handler": handler, "pattern": path, "framework": "node"}))
+            auth, tenant, roles = self._middleware(arglist[1:-1])
+            params = re.findall(r":([A-Za-z_]\w*)", _text(arglist[0], self.src))
+            self.node(Node(id=eid, type=NodeType.ENDPOINT, name=f"{method} {path}", path=self.rel, lang=self.lang, tier=1, span=(line, n.end_point[0] + 1),
+                           attrs={"method": method, "path": path, "handler": handler, "pattern": path, "framework": "node", "authenticated": auth,
+                                  "tenant_scoped": tenant, "roles": roles, "path_params": params}))
             self.edge(eid, handler, EdgeType.ROUTES_TO)
+            if tenant:
+                self.edge(eid, TENANT_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
+                if handler != owner:
+                    self.edge(handler, TENANT_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
+            if auth:
+                self.edge(eid, AUTH_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
         kind = "call" if len(parts) == 1 else ("self" if parts[0] == "this" else "local_method")
         if parts[0] in self.fa.imports or parts[0] in self.local_defs:
             kind = "call"
@@ -302,7 +371,7 @@ class _TS:
                     url = _text(args.children[1], self.src)
                     if url[:1] in "'\"`":
                         self.fa.http_refs.append(HttpRef(src=tid, method="GET", path_pattern=_path_pattern(url), line=n.start_point[0] + 1))
-                if parts and parts[-1] in HTTP_METHODS and len(parts) >= 2 and parts[-2] in ("request", "api", "client", "http") \
+                if parts and parts[-1] in HTTP_METHODS and len(parts) >= 2 and parts[-2].rstrip("()") in TEST_HTTP_RECEIVERS \
                         and (args := _child(n, "arguments")) is not None and len(args.children) > 2:
                     url = _text(args.children[1], self.src)
                     if url[:1] in "'\"`":

@@ -10,10 +10,11 @@ from typing import Any
 
 import yaml
 
+from qa_core.paths import DATA
 from qa_core.schemas import ExecutionJob, ExecutionResult, StepStatus
 from qa_core.security.redact import redact
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = DATA
 POLICY_PATH = ROOT / "policies" / "security.yaml"
 SEMGREP_BASELINE = ROOT / "policies" / "semgrep" / "baseline.yaml"
 

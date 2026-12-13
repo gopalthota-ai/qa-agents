@@ -69,7 +69,7 @@
       "id": "s001-auth-token-cache",
       "ok": true,
       "error": "",
-      "latency_s": 6.3,
+      "latency_s": 6.5,
       "seeded_defects": [
         "stale-token-after-revocation"
       ],
@@ -92,7 +92,7 @@
       "id": "s002-drop-column-migration",
       "ok": true,
       "error": "",
-      "latency_s": 4.0,
+      "latency_s": 4.1,
       "seeded_defects": [
         "write-to-dropped-column"
       ],
@@ -113,7 +113,7 @@
       "id": "s003-dependency-bump",
       "ok": true,
       "error": "",
-      "latency_s": 4.1,
+      "latency_s": 4.3,
       "seeded_defects": [],
       "selected": 1,
       "total_tests": 18,
@@ -132,7 +132,7 @@
       "id": "s004-ui-pagination",
       "ok": true,
       "error": "",
-      "latency_s": 5.8,
+      "latency_s": 5.9,
       "seeded_defects": [
         "off-by-one-last-page"
       ],
@@ -155,7 +155,7 @@
       "id": "s005-feature-flag-checkout",
       "ok": true,
       "error": "",
-      "latency_s": 5.4,
+      "latency_s": 5.0,
       "seeded_defects": [
         "flag-off-path-regressed"
       ],
@@ -178,7 +178,7 @@
       "id": "s006-tenant-filter-removed",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.6,
       "seeded_defects": [
         "cross-tenant-export-leak"
       ],
@@ -201,7 +201,7 @@
       "id": "s007-breaking-api-rename",
       "ok": true,
       "error": "",
-      "latency_s": 5.6,
+      "latency_s": 6.1,
       "seeded_defects": [
         "web-client-breaks"
       ],
@@ -224,7 +224,7 @@
       "id": "s008-background-job-retry",
       "ok": true,
       "error": "",
-      "latency_s": 5.0,
+      "latency_s": 4.1,
       "seeded_defects": [
         "unbounded-retry"
       ],
@@ -245,7 +245,7 @@
       "id": "s010-hotfix-backport",
       "ok": true,
       "error": "",
-      "latency_s": 4.7,
+      "latency_s": 5.1,
       "seeded_defects": [
         "null-tenant-invoice"
       ],
@@ -266,7 +266,7 @@
       "id": "s011-docs-only",
       "ok": true,
       "error": "",
-      "latency_s": 4.0,
+      "latency_s": 4.5,
       "seeded_defects": [],
       "selected": 1,
       "total_tests": 18,
@@ -304,7 +304,7 @@
       "id": "s013-order-amount-validation",
       "ok": true,
       "error": "",
-      "latency_s": 5.6,
+      "latency_s": 6.2,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -323,7 +323,7 @@
       "id": "s014-role-gate-loosened",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.7,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -344,7 +344,7 @@
       "id": "s015-fee-change",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 5.8,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -365,7 +365,7 @@
       "id": "s016-session-ttl",
       "ok": true,
       "error": "",
-      "latency_s": 5.9,
+      "latency_s": 6.3,
       "seeded_defects": [],
       "selected": 12,
       "total_tests": 18,
@@ -386,7 +386,7 @@
       "id": "s017-export-adds-email",
       "ok": true,
       "error": "",
-      "latency_s": 5.5,
+      "latency_s": 4.7,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -405,7 +405,7 @@
       "id": "s018-new-table-migration",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.9,
       "seeded_defects": [],
       "selected": 12,
       "total_tests": 18,
@@ -424,7 +424,7 @@
       "id": "s019-cache-removed",
       "ok": true,
       "error": "",
-      "latency_s": 6.1,
+      "latency_s": 6.3,
       "seeded_defects": [],
       "selected": 13,
       "total_tests": 18,
@@ -481,7 +481,7 @@
       "id": "s022-config-change",
       "ok": true,
       "error": "",
-      "latency_s": 4.1,
+      "latency_s": 3.8,
       "seeded_defects": [],
       "selected": 1,
       "total_tests": 18,
@@ -500,7 +500,7 @@
       "id": "s023-logout-removed",
       "ok": true,
       "error": "",
-      "latency_s": 6.1,
+      "latency_s": 6.3,
       "seeded_defects": [],
       "selected": 16,
       "total_tests": 18,
@@ -519,7 +519,7 @@
       "id": "s024-tenant-header-ignored",
       "ok": true,
       "error": "",
-      "latency_s": 6.3,
+      "latency_s": 6.7,
       "seeded_defects": [
         "tenant-header-spoof"
       ],
@@ -549,7 +549,7 @@
       "id": "s025-invoice-flag-off",
       "ok": true,
       "error": "",
-      "latency_s": 5.6,
+      "latency_s": 5.8,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -570,7 +570,7 @@
       "id": "s026-worker-tenant-filter",
       "ok": true,
       "error": "",
-      "latency_s": 5.5,
+      "latency_s": 4.5,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -589,7 +589,7 @@
       "id": "s027-observability-removed",
       "ok": true,
       "error": "",
-      "latency_s": 3.8,
+      "latency_s": 4.1,
       "seeded_defects": [],
       "selected": 1,
       "total_tests": 18,
@@ -608,7 +608,7 @@
       "id": "s028-password-hash-salt",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.7,
       "seeded_defects": [
         "existing-users-locked-out"
       ],
@@ -629,7 +629,7 @@
       "id": "s029-list-orders-pagination",
       "ok": true,
       "error": "",
-      "latency_s": 5.4,
+      "latency_s": 4.9,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -648,7 +648,7 @@
       "id": "s030-seed-data",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.8,
       "seeded_defects": [],
       "selected": 11,
       "total_tests": 18,
@@ -688,7 +688,7 @@
       "id": "s032-hardcoded-credential",
       "ok": true,
       "error": "",
-      "latency_s": 3.6,
+      "latency_s": 4.8,
       "seeded_defects": [
         "committed-credential"
       ],
@@ -709,7 +709,7 @@
       "id": "s033-ai-guardrail-removed",
       "ok": true,
       "error": "",
-      "latency_s": 4.5,
+      "latency_s": 4.6,
       "seeded_defects": [
         "system-prompt-disclosure"
       ],

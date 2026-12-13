@@ -6,7 +6,9 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
-DEFAULT_PROFILES = Path(__file__).resolve().parents[2] / "config" / "profiles.yaml"
+from qa_core.paths import DATA
+
+DEFAULT_PROFILES = DATA / "config" / "profiles.yaml"
 
 
 class ExecutionProfile(BaseModel):

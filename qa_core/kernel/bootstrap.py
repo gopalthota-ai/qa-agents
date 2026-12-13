@@ -4,13 +4,15 @@ from __future__ import annotations
 import socket
 from pathlib import Path
 
+from qa_core.paths import DATA
+
 from .audit import AuditLog
 from .coordinator import Coordinator, KernelContext
 from .environments import EnvironmentRegistry
 from .evidence import EvidenceStore, RunnerIdentity
 from .runner import DockerRunner, LocalTrustedRunner, ManualRunner
 
-DEFAULT_ENV_CONFIG = Path(__file__).resolve().parents[2] / "config" / "environments.yaml"
+DEFAULT_ENV_CONFIG = DATA / "config" / "environments.yaml"
 
 
 def build_kernel(workspace_root: Path, env_config: Path | None = None, with_docker: bool = True) -> Coordinator:

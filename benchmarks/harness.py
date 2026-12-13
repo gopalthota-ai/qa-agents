@@ -66,8 +66,10 @@ class ScenarioResult:
 
 def load_scenarios(folder: Path, only: list[str] | None = None) -> list[dict[str, Any]]:
     out = []
-    for f in sorted(folder.glob("s*.yaml")):
+    for f in sorted(folder.glob("*.yaml")):
         doc = yaml.safe_load(f.read_text())
+        if not isinstance(doc, dict) or "id" not in doc or "golden" not in doc:
+            continue
         if only and not any(doc["id"].startswith(o) for o in only):
             continue
         doc["_dir"] = folder

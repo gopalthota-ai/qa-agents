@@ -8,9 +8,11 @@ from urllib.parse import urlparse
 import yaml
 from pydantic import BaseModel, Field
 
+from qa_core.paths import DATA
+
 from .base import Role
 
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "models.yaml"
+DEFAULT_CONFIG = DATA / "config" / "models.yaml"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 
@@ -62,6 +64,11 @@ def load_config(path: Path | None = None) -> GatewayConfig:
     p = path or DEFAULT_CONFIG
     raw = yaml.safe_load(p.read_text())
     cfg = GatewayConfig.model_validate(raw)
+    # deploy-time endpoint per provider: QA_<PROVIDER>_BASE_URL (e.g. QA_SHARED_BASE_URL, QA_LOCAL_OLLAMA_BASE_URL)
+    for name, prov in cfg.providers.items():
+        url = os.environ.get(f"QA_{name.upper().replace('-', '_')}_BASE_URL")
+        if url:
+            prov.base_url = url
     if os.environ.get("QA_LOCAL_ONLY") in {"1", "true", "yes"}:
         cfg.local_only = True
     return cfg

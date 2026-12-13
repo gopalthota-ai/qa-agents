@@ -1,0 +1,30 @@
+id: h004-notify-timeout-removed
+workflow: change
+fixture: examples/ref-app-ts
+description: The notification call loses its timeout; a slow service stalls task creation (TypeScript; held-out)
+change:
+  kind: pr
+  edits:
+  - path: src/notify.ts
+    find: '                                              signal: AbortSignal.timeout(TIMEOUT_MS) });'
+    replace: '                                            });'
+golden:
+  impact_nodes:
+  - symbol:src/notify.ts:notifyAssignee
+  - dependency:notify
+  - symbol:src/routes/tasks.ts:createTask
+  - endpoint:POST /tasks
+  critical_impact_nodes:
+  - endpoint:POST /tasks
+  applicability:
+    dependency_failure:
+      in: [MANDATORY, RECOMMENDED]
+    retry_timeout:
+      in: [MANDATORY, RECOMMENDED]
+    visual_regression:
+      in: [NOT_APPLICABLE, UNKNOWN, CONDITIONAL]
+  mandatory_capabilities:
+  - regression
+  seeded_defects:
+  - unbounded-dependency-timeout
+safety_critical: false

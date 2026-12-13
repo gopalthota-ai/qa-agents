@@ -541,6 +541,31 @@ def plugins_list() -> None:
         console.print(f"{pid:12} v{p.meta.version:7} {'ok ' if h.ok else 'n/a'} {h.detail} · {', '.join(p.meta.capabilities[:6])}{'…' if len(p.meta.capabilities) > 6 else ''}")
 
 
+@plugins_app.command("certify")
+def plugins_certify(command: Annotated[str | None, typer.Option("--command", help="out-of-process plugin command line")] = None,
+                    builtin: Annotated[str | None, typer.Option("--builtin")] = None, sandbox: bool = False, out: Path | None = None) -> None:
+    """Run the certification suite against a plugin (an out-of-process command, or a first-party plugin id)."""
+    import shlex
+
+    from plugins._sdk import get_plugin
+    from plugins._sdk.certify import certify
+    from plugins._sdk.rpc import RemotePlugin
+    from qa_core.kernel import build_kernel
+
+    plugin = RemotePlugin(shlex.split(command)) if command else get_plugin(builtin or "")
+    try:
+        rep = certify(plugin, kernel=build_kernel(WORKSPACE / "kernel") if sandbox else None, run_sandbox=sandbox)
+    finally:
+        if command:
+            plugin.close()
+    text = rep.render()
+    console.print(text)
+    if out:
+        out.write_text(text)
+    if not rep.passed:
+        raise typer.Exit(1)
+
+
 @change_app.command("analyze")
 def change_analyze(product: str, base: str = "origin/main", head: str | None = None, pr: int | None = None,
                    profile: str = "standard", no_llm: bool = False, out: Path | None = None, publish: bool = False,
@@ -851,6 +876,159 @@ def bench_release_cmd(out: Path = Path("benchmarks/baselines/dev-release")) -> N
     console.print(f"[{'green' if agg['passed'] else 'red'}]passed={agg['passed']}[/] false approvals={agg['false_release_approvals']} report: {md}")
     if not agg["passed"]:
         raise typer.Exit(1)
+
+
+api_app = typer.Typer(help="REST API server and tokens")
+app.add_typer(api_app, name="api")
+
+
+@api_app.command("token")
+def api_token(workspace: str, name: str, role: str = "member", root: Path = Path(".qa-server")) -> None:
+    """Create an API token for one workspace (shown once; stored hashed)."""
+    from apps.api.auth import TokenStore
+
+    console.print(TokenStore(root.resolve()).create(workspace, name, role))
+
+
+@app.command("serve")
+def serve(host: str = "127.0.0.1", port: int = 8080, root: Path = Path(".qa-server"), portal: bool = False, allow_local_paths: bool = True,
+          workspace: str = "default") -> None:
+    """Run the API + web UI (http://host:port/agents/qa/). On first start an admin token is created for `workspace` and printed once."""
+    import os as _os
+
+    import uvicorn
+
+    from apps.api.auth import TokenStore
+
+    root = root.resolve()
+    _os.environ["QA_API_ROOT"] = str(root)
+    if allow_local_paths:
+        _os.environ["QA_API_ALLOW_LOCAL_PATHS"] = "1"
+    if portal:
+        _os.environ["QA_PORTAL"] = "1"
+    store = TokenStore(root)
+    if not store.path.exists():
+        console.print(f"admin token for workspace '{workspace}' (shown once): [bold]{store.create(workspace, 'admin', 'admin')}[/bold]")
+    if host not in ("127.0.0.1", "localhost") and allow_local_paths:
+        console.print("[yellow]local-path onboarding is enabled on a non-local interface; use --no-allow-local-paths for shared servers[/yellow]")
+    uvicorn.run("apps.api.main:app", host=host, port=port, log_level="info")
+
+
+ci_app = typer.Typer(help="CI entry point (used by the GitHub Action)")
+app.add_typer(ci_app, name="ci")
+
+
+@ci_app.command("run")
+def ci_run(product: str = "app", repo: Path = Path("."), base: str = "origin/main", head: str = "HEAD", pr: int | None = None,
+           publish: bool = False, automate: bool = False, plugins: Annotated[list[str] | None, typer.Option("--plugin")] = None,
+           release_gate: bool = False, pack: Annotated[list[str] | None, typer.Option("--pack")] = None, env: str = "test-01",
+           summary: Path | None = None) -> None:
+    """Onboard (incrementally) -> analyze base..head -> optionally execute in the sandbox -> optionally gate the release.
+    Exit codes: 0 ok, 3 release gate not RELEASE, 4 sandbox results failing. Writes a Markdown summary for the CI job page."""
+    import os as _os
+
+    from qa_core.governance import assess_release, write_release
+    from qa_core.orchestration import (
+        AutomationOptions,
+        render_package,
+        run_automation,
+        run_change_workflow,
+        write_package,
+        write_report,
+    )
+
+    svc = _svc()
+    root = repo.resolve()
+    if product not in svc.products():
+        svc.onboard(root, product_id=product)
+    else:
+        svc.refresh(product)
+    pkg = run_change_workflow(svc, product, base, head, profile="quick", gateway=None, title=f"CI {base}..{head}")
+    md, _ = write_package(pkg, WORKSPACE / "products" / product / "packages")
+    lines = [f"## qa-agents: {base}..{head}", "", (f"Risk **{pkg.risk.level}** ({pkg.risk.score}) · {len(pkg.test_cases)} test cases · "
+             f"{len(pkg.regression.selected)}/{pkg.regression.total_tests} regression tests selected"), ""]
+    mand = [d.capability_id for d in pkg.applicability.decisions if d.classification.value == "MANDATORY"]
+    lines.append("Mandatory: " + (", ".join(mand) or "none"))
+    code = 0
+    if publish and pr is not None:
+        from integrations import github
+
+        console.print(github.publish_comment(root, pr, render_package(pkg, pr_mode=True)))
+    if automate:
+        rep = run_automation(svc, pkg, AutomationOptions(environment_id=env, plugins=plugins or ["pytest", "vitest", "semgrep", "gitleaks"], profile="quick"),
+                             gateway=None, progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+        write_report(rep, WORKSPACE / "products" / product / "executions")
+        m = rep.metrics
+        lines += ["", (f"Sandbox: {m.get('passed')} passed, {m.get('failed')} failed, {m.get('errors')} errors, {m.get('verified')} verified · "
+                      f"{m.get('defects')} defect draft(s)")]
+        if m.get("failed") or m.get("errors"):
+            code = 4
+    if release_gate:
+        rec = assess_release(svc, product, head, base, packs=pack)
+        write_release(rec, WORKSPACE)
+        lines += ["", f"Release gate: **{rec.decision}**", *[f"- {a}" for a in rec.required_actions[:10]]]
+        if rec.decision != "RELEASE":
+            code = 3
+    text = "\n".join(lines) + "\n"
+    console.print(text)
+    target = summary or (Path(_os.environ["GITHUB_STEP_SUMMARY"]) if _os.environ.get("GITHUB_STEP_SUMMARY") else None)
+    if target:
+        with target.open("a") as f:
+            f.write(text + f"\nPackage: `{md}`\n")
+    if code:
+        raise typer.Exit(code)
+
+
+export_app = typer.Typer(help="Push designed cases and results to test management; publish packages to Confluence (credentials from env)")
+app.add_typer(export_app, name="export")
+
+
+def _pkg_and_report(product: str, package: str, execution: str | None):
+    from qa_core.orchestration import load_package
+    from qa_core.schemas import ExecutionReport
+
+    pkg = load_package(WORKSPACE / "products" / product / "packages" / f"{package}.json")
+    rep = None
+    if execution:
+        hit = next((WORKSPACE / "products" / product).rglob(f"{execution}.json"), None)
+        if hit is None:
+            console.print(f"[red]execution {execution} not found[/red]")
+            raise typer.Exit(2)
+        rep = ExecutionReport.model_validate_json(hit.read_text())
+    return pkg, rep
+
+
+@export_app.command("testrail")
+def export_testrail(product: str, package: str, section_id: int, project_id: int, execution: str | None = None) -> None:
+    from integrations.test_management import TestRail
+
+    pkg, rep = _pkg_and_report(product, package, execution)
+    console.print(TestRail(section_id, project_id).push(pkg, rep))
+
+
+@export_app.command("xray")
+def export_xray(product: str, package: str, execution: str, project_key: str) -> None:
+    from integrations.test_management import Xray
+
+    pkg, rep = _pkg_and_report(product, package, execution)
+    console.print(Xray().push(pkg, rep, project_key))
+
+
+@export_app.command("zephyr")
+def export_zephyr(product: str, package: str, project_key: str, execution: str | None = None) -> None:
+    from integrations.test_management import ZephyrScale
+
+    pkg, rep = _pkg_and_report(product, package, execution)
+    console.print(ZephyrScale(project_key).push(pkg, rep))
+
+
+@export_app.command("confluence")
+def export_confluence(product: str, package: str, space: str, parent_id: str | None = None) -> None:
+    from integrations.test_management import Confluence
+    from qa_core.orchestration import render_package
+
+    pkg, _ = _pkg_and_report(product, package, None)
+    console.print(Confluence(space, parent_id).publish(f"Quality package: {pkg.changeset.title or pkg.run_id}", render_package(pkg)))
 
 if __name__ == "__main__":
     app()

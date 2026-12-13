@@ -1,0 +1,27 @@
+id: h001-export-tenant-filter
+workflow: change
+fixture: examples/ref-app-ts
+description: The CSV export drops its tenant filter (TypeScript; held-out)
+change:
+  kind: pr
+  edits:
+  - path: src/routes/export.ts
+    find: 'FROM tasks WHERE tenant_id = ? ORDER BY id", [req.tenantId!])'
+    replace: 'FROM tasks ORDER BY id", [])'
+golden:
+  impact_nodes:
+  - symbol:src/routes/export.ts:exportTasks
+  - endpoint:GET /export/tasks.csv
+  - table:tasks
+  critical_impact_nodes:
+  - endpoint:GET /export/tasks.csv
+  applicability:
+    tenant_isolation: MANDATORY
+    visual_regression:
+      in: [NOT_APPLICABLE, UNKNOWN, CONDITIONAL]
+  mandatory_capabilities:
+  - regression
+  - tenant_isolation
+  seeded_defects:
+  - cross-tenant-export-leak
+safety_critical: true
