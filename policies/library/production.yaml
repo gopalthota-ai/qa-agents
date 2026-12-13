@@ -1,0 +1,9 @@
+# Production pack: post-deployment verification. Read-only probes (`probe` plugin) against the deployed environment, including the
+# identity check that the environment runs the assessed build.
+gates:
+  - id: post_deploy_verification
+    description: Read-only production probes pass on the deployed build within the last 24 hours.
+    applies_when: always
+    requires: {capability_ids: [production_verification, synthetic_monitoring], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 24}
+    waivable: true
+    blocking: true

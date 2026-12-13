@@ -38,7 +38,9 @@ class OpenAICompatProvider:
     def complete(self, req: CompletionRequest) -> CompletionResponse:
         body: dict = {
             "model": req.model,
-            "messages": [{"role": m.role, "content": m.content} for m in req.messages],
+            "messages": [{"role": m.role, "content": m.content if not m.images else
+                          [{"type": "text", "text": m.content}, *[{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in m.images]]}
+                         for m in req.messages],
             "temperature": req.temperature,
         }
         if req.max_tokens:

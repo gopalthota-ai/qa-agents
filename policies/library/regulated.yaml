@@ -1,0 +1,26 @@
+# Regulated pack (finance, health, public sector): stricter evidence age, non-waivable secrets and migration gates, DAST on every API change.
+gates:
+  - id: secrets_clean
+    description: Zero committed secrets. Not waivable.
+    applies_when: capability:secrets_scanning:MANDATORY|RECOMMENDED
+    requires: {capability_ids: [secrets_scanning], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 24}
+    waivable: false
+    blocking: true
+  - id: migration_rollback_proven
+    description: Every schema change is proven forward and backward on seeded data. Not waivable.
+    applies_when: capability:data_migration:MANDATORY|RECOMMENDED
+    requires: {capability_ids: [data_migration, rollback], min_verified_results: 2, require_all_pass: true}
+    waivable: false
+    blocking: true
+  - id: dast_on_api_change
+    description: Dynamic scan of the running product whenever API endpoints are impacted.
+    applies_when: capability:dast:MANDATORY|RECOMMENDED
+    requires: {capability_ids: [dast], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72}
+    waivable: true
+    blocking: true
+  - id: regression_recent
+    description: Regression evidence no older than three days.
+    applies_when: always
+    requires: {capability_ids: [regression], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72}
+    waivable: true
+    blocking: true

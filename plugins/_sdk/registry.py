@@ -36,6 +36,7 @@ def _load_first_party() -> None:
     from plugins.k6_plugin import K6Plugin
     from plugins.migration_plugin import MigrationPlugin
     from plugins.playwright_plugin import PlaywrightPlugin
+    from plugins.probe_plugin import ProbePlugin
     from plugins.promptfoo_plugin import PromptfooPlugin
     from plugins.pytest_plugin import PytestPlugin
     from plugins.schemathesis_plugin import SchemathesisPlugin
@@ -44,5 +45,5 @@ def _load_first_party() -> None:
     from plugins.vitest_plugin import VitestPlugin
     from plugins.zap_plugin import ZapPlugin
 
-    for cls in (HelloPlugin, PytestPlugin, VitestPlugin, PlaywrightPlugin, K6Plugin, ChaosPlugin, SemgrepPlugin, GitleaksPlugin, TrivyPlugin, MigrationPlugin, SchemathesisPlugin, PromptfooPlugin, ZapPlugin):
+    for cls in (HelloPlugin, PytestPlugin, VitestPlugin, PlaywrightPlugin, K6Plugin, ChaosPlugin, SemgrepPlugin, GitleaksPlugin, TrivyPlugin, MigrationPlugin, SchemathesisPlugin, PromptfooPlugin, ZapPlugin, ProbePlugin):
         _FACTORIES[cls.meta.id] = cls

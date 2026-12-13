@@ -21,6 +21,8 @@ class GateState(StrEnum):
 class Waiver(QAModel):
     id: str = Field(default_factory=lambda: new_id("wv"))
     gate_id: str
+    product_id: str | None = None   # None: every product of the workspace
+    candidate: str | None = None    # optional: only this build (sha prefix)
     owner: str
     reason: str
     approved_by: str
@@ -39,6 +41,7 @@ class GateRequirement(QAModel):
     require_all_pass: bool = True
     max_evidence_age_hours: int | None = None
     require_attested: bool = True
+    max_open_defects: dict[str, int] | None = None  # e.g. {S1: 0, S2: 2}: open defects of a severity allowed for this gate to pass
 
 
 class GatePolicy(QAModel):

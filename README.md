@@ -13,14 +13,16 @@ by any team against their own repositories, frameworks, trackers and environment
 
 ## Status
 
-**Phase 4 complete.** Phases 0–3 delivered the MVP: secure execution kernel, product intelligence
+**Phase 5 complete (V1 scope).** Phases 0–3 delivered the MVP: secure execution kernel, product intelligence
 (`docs/intelligence.md`), quality planning (`docs/planning.md`) and sandboxed automation & regression execution
 (`docs/automation.md`). Try it: `docs/mvp-demo.md` catches a seeded cross-tenant leak end to end in about ten minutes.
-Phase 4 (`docs/enterprise-execution.md`) runs the product itself in the sandbox. It adds k6 against SLOs,
-Toxiproxy chaos under the Safety Controller, Semgrep/Gitleaks/Trivy/ZAP, Schemathesis contract fuzzing, migration
-round trips, the tenancy/authorization matrix, customer configuration matrices, Promptfoo AI-guardrail evaluation and
-the executable patch workflow (`qa patch run`). Phase 5 (delivery governance) is next. See `docs/plan.md` for the
-approved architecture and roadmap.
+Phase 4 (`docs/enterprise-execution.md`) runs the product itself in the sandbox: k6 against SLOs, Toxiproxy chaos under
+the Safety Controller, Semgrep/Gitleaks/Trivy/ZAP, Schemathesis, migration round trips, the tenancy matrix, Promptfoo
+AI guardrails and the executable patch workflow. Phase 5 (`docs/governance.md`) decides releases on that evidence:
+freshness per candidate build, policy packs, waivers, replayable release records, the defect ledger with sandboxed fix
+verification, human and broker-supervised browser execution, an allowlisting egress proxy, read-only production
+verification and the continuous workflow. Phase 6 (open-source product, web UI, aiagentgalaxy.ai) is next. See
+`docs/plan.md` for the approved architecture and roadmap.
 
 ## Principles
 
@@ -54,11 +56,12 @@ uv run pytest
 | `qa_core/kernel` | Execution Kernel: coordinator, sandbox runner, environments, evidence, manifests, audit |
 | `intelligence/` | Product Intelligence Engine (analyzers, knowledge graph, test mapping) |
 | `agents/` | The ten LLM-invoking roles, templates and the Auditor |
-| `qa_core/orchestration` | LangGraph planning workflows and the quality package renderer |
+| `qa_core/orchestration` | LangGraph planning workflows, automation, patch, fix verification, continuous and production workflows |
+| `qa_core/governance` | Release assessment, evidence freshness, waivers, replay |
 | `qa_core/cohorts`, `qa_core/profiles` | Customer Cohort Intelligence; execution profiles |
 | `plugins/` | Testing plugins (pytest, Vitest, Playwright, k6, Toxiproxy chaos, Semgrep, Gitleaks, Trivy, ZAP, Schemathesis, migrations, Promptfoo) and the plugin SDK |
-| `execution/` | Failure classifier, repair diff checker, verifier, defect drafts, TestEdit store; manual executors in Phase 5 |
-| `integrations/` | GitHub, GitLab, Jira, Confluence, test management |
+| `execution/` | Failure classifier, repair diff checker, verifier (v2: manual evidence), defect ledger, TestEdit store, manual and browser executors |
+| `integrations/` | GitHub PRs and issues, Jira; file tracker by default |
 | `apps/cli` | `qa` command line |
 | `benchmarks/` | Dev, validation and held-out scenario suites and baselines |
 | `examples/` | Reference applications used for tutorials and benchmarks |

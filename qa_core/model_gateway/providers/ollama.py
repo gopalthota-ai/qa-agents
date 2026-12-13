@@ -50,7 +50,7 @@ class OllamaProvider:
     def complete(self, req: CompletionRequest) -> CompletionResponse:
         body: dict = {
             "model": req.model,
-            "messages": [{"role": m.role, "content": m.content} for m in req.messages],
+            "messages": [{"role": m.role, "content": m.content, **({"images": m.images} if m.images else {})} for m in req.messages],
             "stream": False,
             "options": {"temperature": req.temperature},
         }

@@ -184,3 +184,5 @@ class ExecutionResult(QAModel):
     message: str = ""
     evidence_ids: list[str] = Field(default_factory=list)
     verifier_verdict: str | None = None  # VERIFIED | UNVERIFIED | CONTRADICTED
+    node_ids: list[str] = Field(default_factory=list)  # graph scope of the result (what a later change must not touch for it to stay fresh)
+    capability_ids: list[str] = Field(default_factory=list)

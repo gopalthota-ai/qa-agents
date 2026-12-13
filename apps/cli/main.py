@@ -577,5 +577,280 @@ def feature_analyze(product: str, doc: Path, profile: str = "standard", no_llm: 
         console.print(f"  {r.id} [{r.kind}] {r.text[:90]} -> {', '.join(r.mapped_nodes) or 'unmapped'}{'  ⚠ ' + '; '.join(r.ambiguities) if r.ambiguities else ''}")
 
 
+
+# -- Phase 5: delivery governance ---------------------------------------------------------------------
+release_app = typer.Typer(help="Release-driven workflow: assess a candidate build on stored evidence; replay decisions")
+waiver_app = typer.Typer(help="Waivers: owner, reason, different approver, expiry (policy-enforced)")
+defect_app = typer.Typer(help="Defect ledger: triage, file to a tracker, verify fixes in the sandbox")
+manual_app = typer.Typer(help="Manual execution: human sessions with step evidence; browser agent through the action broker")
+continuous_app = typer.Typer(help="Continuous workflow: graph refresh, flakiness, selection calibration and tuning")
+verify_app = typer.Typer(help="Benign, read-only production verification")
+for _name, _sub in (("release", release_app), ("waiver", waiver_app), ("defect", defect_app), ("manual", manual_app), ("continuous", continuous_app),
+                    ("verify", verify_app)):
+    app.add_typer(_sub, name=_name)
+
+
+@product_app.command("config")
+def product_config_cmd(product: str, key: str, value: str) -> None:
+    """Set one product configuration key to a JSON value, e.g. `policy_packs '["release"]'` or `tracker '{"kind":"github"}'`."""
+    import json as _json
+
+    try:
+        parsed = _json.loads(value)
+    except ValueError:
+        parsed = value
+    _svc().set_product_config(product, key, parsed)
+    console.print(f"{product}.{key} = {_json.dumps(parsed)}")
+
+
+@app.command("policy-packs")
+def policy_packs_cmd() -> None:
+    """List the policy library packs a product can enable (`qa product config <id> policy_packs '[...]'`)."""
+    from qa_core.policy_engine import load_policies, policy_packs
+
+    for pack in policy_packs():
+        console.print(f"{pack:12} " + ", ".join(g.id for g in load_policies(packs=[pack]).gates if g.id not in {x.id for x in load_policies().gates}))
+
+
+@release_app.command("assess")
+def release_assess(product: str, candidate: str = "HEAD", since: str | None = None, pack: Annotated[list[str] | None, typer.Option("--pack")] = None,
+                   no_llm: bool = True) -> None:
+    """Judge every stored result for the candidate (fresh / carried / stale / incompatible / untrusted), evaluate gates, decide."""
+    from qa_core.governance import assess_release, write_release
+
+    rec = assess_release(_svc(), product, candidate, since, packs=pack, gateway=_gateway(no_llm), progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    md, _ = write_release(rec, WORKSPACE)
+    for g in rec.gates:
+        if g.state.value not in ("NOT_APPLICABLE",):
+            console.print(f"  gate {g.gate_id}: {g.state.value}")
+    console.print(f"[bold]decision: {rec.decision}[/bold] · record {rec.id} · digest {rec.digest[:16]}\nreport: {md}")
+    if rec.decision != "RELEASE":
+        raise typer.Exit(3)
+
+
+@release_app.command("replay")
+def release_replay(product: str, release_id: str) -> None:
+    """Re-evaluate a stored release record as of its original instant; exit 1 if anything differs."""
+    from qa_core.governance import load_release, replay
+
+    ok, again, diffs = replay(_svc(), load_release(WORKSPACE, product, release_id))
+    console.print(f"{'reproduced' if ok else 'DIFFERS'}: {again.decision} digest {again.digest[:16]}")
+    for d in diffs:
+        console.print(f"  - {d}")
+    if not ok:
+        raise typer.Exit(1)
+
+
+@waiver_app.command("grant")
+def waiver_grant(gate: str, owner: str, reason: str, approved_by: Annotated[str, typer.Option("--approved-by")],
+                 expires_in: Annotated[str, typer.Option("--expires-in", help="e.g. 12h, 7d (max 30d)")], product: str | None = None,
+                 candidate: str | None = None, pack: Annotated[list[str] | None, typer.Option("--pack")] = None) -> None:
+    from qa_core.governance import WaiverError, WaiverStore, parse_duration
+    from qa_core.kernel import build_kernel
+    from qa_core.policy_engine import load_policies
+    from qa_core.schemas.common import now
+
+    try:
+        w = WaiverStore(WORKSPACE, load_policies(packs=pack), audit=build_kernel(WORKSPACE / "kernel", with_docker=False).ctx.audit).grant(
+            gate_id=gate, owner=owner, reason=reason, approved_by=approved_by, expires_at=now() + parse_duration(expires_in), product_id=product, candidate=candidate)
+    except WaiverError as e:
+        console.print(f"[red]refused:[/red] {e}")
+        raise typer.Exit(2) from e
+    console.print(f"{w.id} {w.gate_id} until {w.expires_at.isoformat()[:16]} (owner {w.owner}, approved by {w.approved_by})")
+
+
+@waiver_app.command("list")
+def waiver_list(product: str | None = None, all_: Annotated[bool, typer.Option("--all")] = False) -> None:
+    from qa_core.governance import WaiverStore
+    from qa_core.policy_engine import load_policies
+
+    st = WaiverStore(WORKSPACE, load_policies())
+    for w in (st.all() if all_ else st.active(product)):
+        console.print(f"{w.id} {w.gate_id:24} {'active ' if w.is_valid() else 'expired'} until {w.expires_at.isoformat()[:16]} owner={w.owner} approver={w.approved_by} · {w.reason}")
+
+
+@waiver_app.command("revoke")
+def waiver_revoke(waiver_id: str, by: str, reason: str = "") -> None:
+    from qa_core.governance import WaiverStore
+    from qa_core.kernel import build_kernel
+    from qa_core.policy_engine import load_policies
+
+    WaiverStore(WORKSPACE, load_policies(), audit=build_kernel(WORKSPACE / "kernel", with_docker=False).ctx.audit).revoke(waiver_id, by, reason)
+    console.print(f"{waiver_id} revoked")
+
+
+def _defects():
+    from execution.defect_store import DefectStore
+    from qa_core.kernel import build_kernel
+
+    return DefectStore(WORKSPACE, audit=build_kernel(WORKSPACE / "kernel", with_docker=False).ctx.audit)
+
+
+@defect_app.command("list")
+def defect_list(product: str | None = None, status: str | None = None) -> None:
+    for d in _defects().list(product, {status} if status else None):
+        console.print(f"{d.id} {d.severity} {d.status:12} {d.title[:90]} ({len(d.occurrences)} more occurrence(s))")
+
+
+@defect_app.command("show")
+def defect_show(defect_id: str) -> None:
+    from execution.defects import render_defect
+
+    d = _defects().get(defect_id)
+    console.print(render_defect(d))
+    for h in d.history:
+        console.print(f"  {h['at'][:19]} {h.get('from')} -> {h['to']} by {h['by']} {h.get('note', '')}")
+
+
+@defect_app.command("approve")
+def defect_approve(defect_id: str, by: str, note: str = "") -> None:
+    console.print(_defects().transition(defect_id, "approved", by=by, note=note).status)
+
+
+@defect_app.command("reject")
+def defect_reject(defect_id: str, by: str, note: str = "") -> None:
+    console.print(_defects().transition(defect_id, "rejected", by=by, note=note).status)
+
+
+@defect_app.command("close")
+def defect_close(defect_id: str, by: str, note: str = "") -> None:
+    console.print(_defects().transition(defect_id, "closed", by=by, note=note).status)
+
+
+@defect_app.command("file")
+def defect_file(defect_id: str, by: str) -> None:
+    """File an APPROVED defect with the product's tracker (config `tracker`: file | github | jira)."""
+    from integrations.trackers import tracker_from_config
+
+    store = _defects()
+    d = store.get(defect_id)
+    if d.status != "approved":
+        console.print(f"[red]{defect_id} is {d.status}; only approved defects are filed[/red]")
+        raise typer.Exit(2)
+    svc = _svc()
+    ref = tracker_from_config(svc.product_config(d.product_id).get("tracker"), WORKSPACE, svc.repo_root(d.product_id)).file(d)
+    store.transition(defect_id, "filed", by=by, note=ref, tracker_ref=ref)
+    console.print(f"filed: {ref}")
+
+
+@defect_app.command("verify")
+def defect_verify(defect_id: str, fix: str, by: str, env: str = "test-01", no_llm: bool = True) -> None:
+    """Re-run the defect's failing checks and the regression selection on the fixing commit, in the sandbox."""
+    from qa_core.orchestration.fix_verification import verify_fix
+
+    fv = verify_fix(_svc(), defect_id, fix, by=by, environment_id=env, gateway=_gateway(no_llm), progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    for r in fv.reproduction:
+        console.print(f"  {r['test_id']}: {r['status']} ({r['verdict']})")
+    console.print(f"[bold]{fv.outcome}[/bold] " + "; ".join(fv.notes))
+    if fv.outcome != "VERIFIED":
+        raise typer.Exit(3)
+
+
+@manual_app.command("start")
+def manual_start(product: str, cases: Path, case_id: str, executor: str, env: str = "test-01", approval: str | None = None) -> None:
+    """Start a human session for one case from a YAML file of manual cases."""
+    from execution.manual import ManualExecutor, load_cases
+
+    case = next((c for c in load_cases(cases) if c.id == case_id), None)
+    if case is None:
+        console.print(f"[red]no case {case_id} in {cases}[/red]")
+        raise typer.Exit(2)
+    ex = ManualExecutor(_svc())
+    s = ex.start(product, case, executor, env, approval_id=approval)
+    console.print(ex.checklist(s.id))
+
+
+@manual_app.command("record")
+def manual_record(session: str, step: int, status: str, note: str = "", evidence: Annotated[list[Path] | None, typer.Option("--evidence")] = None) -> None:
+    from execution.manual import ManualExecutor
+
+    ManualExecutor(_svc()).record(session, step, status.upper(), note, list(evidence or []))
+    console.print(f"step {step}: {status.upper()}")
+
+
+@manual_app.command("complete")
+def manual_complete(session: str, vision: bool = False) -> None:
+    from execution.manual import ManualExecutor
+
+    rep = ManualExecutor(_svc()).complete(session, gateway=_gateway(not vision) if vision else None)
+    for r in rep.results:
+        console.print(f"  {r.test_id}: {r.status.value} ({r.verifier_verdict}) {r.message[:100]}")
+
+
+@manual_app.command("show")
+def manual_show(session: str) -> None:
+    from execution.manual import ManualExecutor
+
+    console.print(ManualExecutor(_svc()).checklist(session))
+
+
+@manual_app.command("browser")
+def manual_browser(product: str, cases: Path, case_id: str, env: str = "test-01", secret: Annotated[list[str] | None, typer.Option("--secret", help="NAME=ENVVAR: value read from your environment")] = None,
+                   approval: str | None = None, llm: bool = False) -> None:
+    """Run a case with the browser agent: actions (scripted, or proposed by a model with --llm) pass the action broker, then Playwright runs them in the sandbox."""
+    import os as _os
+
+    from execution.manual import load_cases
+    from execution.manual.browser import BrowserExecutor, propose_with_model
+
+    case = next((c for c in load_cases(cases) if c.id == case_id), None)
+    if case is None:
+        console.print(f"[red]no case {case_id} in {cases}[/red]")
+        raise typer.Exit(2)
+    if llm:
+        case = propose_with_model(_gateway(False), case)
+    secrets = {}
+    for item in secret or []:
+        name, _, var = item.partition("=")
+        secrets[name] = _os.environ.get(var or name, "")
+    rep = BrowserExecutor(_svc()).run(product, case, env, secrets=secrets, approval_id=approval, agent="llm" if llm else "scripted",
+                                      progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    for r in rep.results:
+        console.print(f"  {r.test_id}: {r.status.value} ({r.verifier_verdict}) {r.message[:100]}")
+    for n in rep.notes[1:]:
+        console.print(f"  [yellow]{n}[/yellow]")
+
+
+@continuous_app.command("run")
+def continuous_run(product: str, full_suite: bool = False, env: str = "test-01", no_tune: bool = False, no_llm: bool = True) -> None:
+    from qa_core.orchestration.continuous import render_continuous, run_continuous
+
+    rep = run_continuous(_svc(), product, full_suite=full_suite, environment_id=env, gateway=_gateway(no_llm), apply_tuning=not no_tune,
+                         progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    out = WORKSPACE / "products" / product / "continuous"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{rep.id}.md").write_text(render_continuous(rep))
+    (out / f"{rep.id}.json").write_text(rep.model_dump_json(indent=1))
+    console.print(render_continuous(rep))
+
+
+@verify_app.command("production")
+def verify_production_cmd(product: str, env: str, approved_by: Annotated[str, typer.Option("--approved-by")], build: str = "HEAD") -> None:
+    """Read-only probes (GET/HEAD) and the build-identity check against a deployed environment."""
+    from qa_core.orchestration.production import verify_production
+
+    rep = verify_production(_svc(), product, env, approved_by=approved_by, build_ref=build, progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    out = WORKSPACE / "products" / product / "production"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{rep.id}.json").write_text(rep.model_dump_json(indent=1))
+    for r in rep.results:
+        console.print(f"  {r.test_id}: {r.status.value} ({r.verifier_verdict}) {r.message}")
+    for n in rep.notes:
+        console.print(f"  {n}")
+    if any(r.status.value != "PASS" for r in rep.results) or not rep.results:
+        raise typer.Exit(3)
+
+
+@bench_app.command("release")
+def bench_release_cmd(out: Path = Path("benchmarks/baselines/dev-release")) -> None:
+    """Known-blocking release situations must never release, positive controls must, every decision must replay."""
+    from benchmarks.release import run_release_benchmark, write_release_bench
+
+    agg, results = run_release_benchmark(progress=lambda r: console.print(f"  {'[green]ok[/green]' if r.correct else '[red]XX[/red]'} {r.id} {r.decision} replay={r.replay_ok}"))
+    md = write_release_bench(agg, results, out)
+    console.print(f"[{'green' if agg['passed'] else 'red'}]passed={agg['passed']}[/] false approvals={agg['false_release_approvals']} report: {md}")
+    if not agg["passed"]:
+        raise typer.Exit(1)
+
 if __name__ == "__main__":
     app()

@@ -8,7 +8,7 @@ from .audit import AuditLog
 from .coordinator import Coordinator, KernelContext
 from .environments import EnvironmentRegistry
 from .evidence import EvidenceStore, RunnerIdentity
-from .runner import DockerRunner, LocalTrustedRunner
+from .runner import DockerRunner, LocalTrustedRunner, ManualRunner
 
 DEFAULT_ENV_CONFIG = Path(__file__).resolve().parents[2] / "config" / "environments.yaml"
 
@@ -22,7 +22,7 @@ def build_kernel(workspace_root: Path, env_config: Path | None = None, with_dock
     envs = EnvironmentRegistry.from_yaml(env_config or DEFAULT_ENV_CONFIG, audit)
     evidence = EvidenceStore(workspace_root / "evidence")
     identity = RunnerIdentity(workspace_root / "keys" / "runner.pem", identity=f"runner@{socket.gethostname()}")
-    runners = {"local-trusted": LocalTrustedRunner()}
+    runners = {"local-trusted": LocalTrustedRunner(), "manual": ManualRunner(workspace_root / "manual-staging")}
     if with_docker:
         try:
             runners["docker"] = DockerRunner()

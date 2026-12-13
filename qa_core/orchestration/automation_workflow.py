@@ -343,6 +343,8 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     cap_of_result: dict[str, list[str]] = {}
     test_meta: dict[str, dict] = {}
     approvals: dict[str, Approval] = {}
+    bundles: dict[str, Bundle] = {}
+    plugin_of_job: dict[str, str] = {}
     generated_files = validated_files = 0
     for pid in opts.plugins:
         plugin = get_plugin(pid)
@@ -408,6 +410,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
             results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan_p, log, harness_only=(pid == "playwright" and not env.base_url),
                                     approvals=approvals, opts=opts, **extra)
             rec.job_id, rec.job_status = job.id, job.status.value
+            bundles[pid], plugin_of_job[job.id] = bundle, pid
             man = kernel.ctx.evidence.manifest(job.id)
             rec.manifest_attested = bool(man and man.attestation)
             cap_of_job[job.id] = list(job.capability_ids)
@@ -415,11 +418,15 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
             results = _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan_p, results, job, ctx, digest_text, opts, report, test_meta, cap_of_job, log)
             for r in results:
                 meta = _test_id_candidates(bundle.tests, r.test_id)
+                # scope for later releases: generated/policy tests name their graph nodes; existing tests are graph nodes themselves
+                r.node_ids = list(meta.get("node_ids") or []) if meta else ([r.test_id] if r.test_id.startswith("test:") else [])
                 if config_label:
                     r.message = f"[config {config_label}] {r.message}".strip()
                     cap_of_result.setdefault(r.test_id, [meta["capability_id"]] if meta else ["regression"])
+                    r.capability_ids = list(cap_of_result[r.test_id])
                     continue
                 cap_of_result[r.test_id] = [meta["capability_id"]] if meta else (["regression"] if pid in ("pytest", "vitest", "playwright") else list(job.capability_ids)[:1])
+                r.capability_ids = list(cap_of_result[r.test_id])
             all_results += results
         _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True, results=results)
     # verifier verdict onto results for the gate evaluation
@@ -427,6 +434,9 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     # defects
     authors = _authors(svc, snap, pkg)
     report.defects = draft_defects(pkg.product_id, all_results, report.classifications, test_meta, plan["changed_symbols"], svc.store, snap, authors)
+    for d in report.defects:
+        d.head_sha = plan["head_sha"]
+        d.repro = _repro_for(d, bundles, plugin_of_job)
     # gates with real evidence
     ps = load_policies()
     trusted = {kernel.ctx.runner_identity.identity: kernel.ctx.runner_identity.public_key}
@@ -450,7 +460,43 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
                       "repairs_blocked": len([r for r in report.repairs if not r.accepted]), "defects": len(report.defects), "llm_calls": ctx.budget.calls,
                       "executed_total": len(executed)}
     report.notes += [f"skipped: {s}" for s in ctx.budget.skipped[:10]]
+    if report.defects:
+        # the defect ledger deduplicates across runs; drafts wait for triage (`qa defect approve`)
+        from execution.defect_store import DefectStore
+
+        new, seen = DefectStore(svc.workspace, audit=kernel.ctx.audit).ingest(report)
+        report.notes.append(f"defect ledger: {len(new)} new draft(s), {len(seen)} occurrence(s) of known open defects")
     return report
+
+
+def _repro_for(d, bundles: dict[str, Bundle], plugin_of_job: dict[str, str]) -> dict[str, Any]:
+    """What a fix verification needs to re-run exactly the failing checks: the plugin, the generated files that hold the failing tests,
+    their metadata, and the existing tests to select."""
+    pid = next((plugin_of_job[j] for j in d.job_ids if j in plugin_of_job), None)
+    if pid is None:
+        return {}
+    bundle = bundles.get(pid)
+    files: dict[str, str] = {}
+    tests: dict[str, dict] = {}
+    selection: list[str] = []
+    for tid in d.test_ids:
+        meta = _test_id_candidates(bundle.tests, tid) if bundle else None
+        raw = tid.split(":", 1)[1] if tid.startswith("test:") else tid
+        path = raw.split("::", 1)[0]
+        if meta is not None:
+            tests[tid] = meta
+            for fp, content in (bundle.files if bundle else {}).items():
+                if fp == path or fp.endswith("/" + path) or path.endswith(fp):
+                    files[fp] = content
+        elif tid.startswith("test:"):
+            selection.append(raw)
+    if bundle and not files and tests:
+        files = dict(bundle.files)   # plan-derived plugins (scanners, k6, contracts): small configs, kept whole
+    for fp in list(files):
+        init = fp.rsplit("/", 1)[0] + "/__init__.py" if "/" in fp else None
+        if init and bundle and init in bundle.files:
+            files[init] = bundle.files[init]
+    return {"plugin": pid, "files": files, "tests": tests, "selection": selection}
 
 
 def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root: Path, plan: dict, log, harness_only: bool = False,

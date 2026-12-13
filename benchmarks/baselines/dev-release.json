@@ -1,0 +1,135 @@
+{
+  "aggregate": {
+    "cases": 12,
+    "false_release_approvals": 0,
+    "blocking_correct": 9,
+    "blocking_total": 9,
+    "positive_released": 3,
+    "positive_total": 3,
+    "replay_reproducible": 1.0,
+    "errors": [],
+    "passed": true
+  },
+  "results": [
+    {
+      "id": "K1-incompatible-build",
+      "kind": "blocking",
+      "description": "evidence from a sibling branch build",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence INCOMPATIBLE: built from 21e77a64c7, which is not an ancestor of the candidate; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_checkout.py::test_legacy_checkout_issues_invoice: evidence INCOMPATIBLE: built from 21e77a6",
+      "seconds": 1.03
+    },
+    {
+      "id": "K2-untrusted",
+      "kind": "blocking",
+      "description": "unattested evidence",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence UNTRUSTED: no manifest or attestation not verifiable with the workspace runner keys; 0/1 verified results; regression_mandatory: BLOCKED \u2014 test:tests/test_checkout.py::test_new_checkout_for_beta_tenant: evidence UNTRUSTED: no manifest or att",
+      "seconds": 0.92
+    },
+    {
+      "id": "K3-contradicted",
+      "kind": "blocking",
+      "description": "smoke result contradicted by its evidence",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: verifier verdict CONTRADICTED; 0/1 verified results",
+      "seconds": 0.97
+    },
+    {
+      "id": "K4-stale-product-wide",
+      "kind": "blocking",
+      "description": "smoke and scans from before a code change",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "smoke: BLOCKED \u2014 test:qa_generated/smoke::health: evidence STALE: product-wide check (smoke) and 1 code file(s) changed since f2dd08e134; 0/1 verified results; security_scan: BLOCKED \u2014 security:gitleaks::secrets_scanning: evidence STALE: product-wide check (secrets_scanning) and 1 code file(s) chang",
+      "seconds": 1.1
+    },
+    {
+      "id": "K5-stale-impacted",
+      "kind": "blocking",
+      "description": "impacted regression tests only passed on the old build",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "regression_mandatory: BLOCKED \u2014 test:tests/test_orders.py::test_create_and_list_orders: evidence STALE: changed since f059612a55: test:tests/test_orders.py::test_create_and_list_orders; 1 selected regression test(s) without a fresh result: test_create_and_list_orders",
+      "seconds": 1.01
+    },
+    {
+      "id": "K6-revoked-waiver",
+      "kind": "blocking",
+      "description": "waiver revoked before assessment",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "regression_mandatory: BLOCKED \u2014 0/1 verified results; 11 selected regression test(s) without a fresh result: test_summary_requires_login, test_login_bad_password, test_login_ok, test_refresh_rotates_token, test_legacy_checkout_issues_invoice \u2026",
+      "seconds": 0.76
+    },
+    {
+      "id": "K7-non-waivable",
+      "kind": "blocking",
+      "description": "attempt to waive smoke; smoke missing",
+      "decision": "HOLD",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "smoke: NOT_RUN \u2014 0/1 verified results | gate smoke is not waivable under policy 16a93fc9f9fcf2db",
+      "seconds": 0.94
+    },
+    {
+      "id": "K8-open-S1",
+      "kind": "blocking",
+      "description": "open S1 defect under the release pack",
+      "decision": "BLOCKED",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "no_open_critical_defects: FAIL \u2014 1 open S1 defect(s) > 0 allowed",
+      "seconds": 0.95
+    },
+    {
+      "id": "K9-failing-regression",
+      "kind": "blocking",
+      "description": "a selected regression test fails on the candidate",
+      "decision": "BLOCKED",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "regression_mandatory: FAIL \u2014 test:tests/test_auth.py::test_login_bad_password: FAIL",
+      "seconds": 0.93
+    },
+    {
+      "id": "P1-all-fresh",
+      "kind": "positive",
+      "description": "complete fresh evidence on the candidate",
+      "decision": "RELEASE",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "-",
+      "seconds": 0.92
+    },
+    {
+      "id": "P2-carried-forward",
+      "kind": "positive",
+      "description": "docs-only change, evidence carried forward",
+      "decision": "RELEASE",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "-",
+      "seconds": 0.93
+    },
+    {
+      "id": "P3-valid-waiver",
+      "kind": "positive",
+      "description": "regression gate waived by a valid waiver",
+      "decision": "RELEASE",
+      "correct": true,
+      "replay_ok": true,
+      "detail": "-",
+      "seconds": 0.75
+    }
+  ]
+}

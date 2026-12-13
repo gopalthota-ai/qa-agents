@@ -34,6 +34,7 @@ class ChatMessage(BaseModel):
     role: str  # system | user | assistant
     content: str
     untrusted: bool = False  # content from repos/PRs/docs/tools; wrapped by the gateway
+    images: list[str] = []   # base64 PNG/JPEG for vision roles (verifier v2); providers without vision ignore the request upstream
 
 
 class CompletionRequest(BaseModel):

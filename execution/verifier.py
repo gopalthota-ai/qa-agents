@@ -74,6 +74,20 @@ def _report_entries(evidence: list[Evidence], read: Any) -> dict[str, str]:
             sev = {str(v.get("Severity", "")).upper() for res in (json.loads(raw).get("Results") or []) for key in ("Vulnerabilities", "Misconfigurations", "Secrets")
                    for v in (res.get(key) or [])}
             out["security:trivy::sca"] = "failed" if sev & fail_on else "passed"
+        elif name == "steps.json" and b'"case"' in raw[:400]:
+            # manual / browser executors: judge each step's claim from its own evidence (verifier v2)
+            from execution.manual.verify import entries_from_steps
+
+            files = {}
+            for other in evidence:
+                with contextlib.suppress(Exception):
+                    files[other.labels.get("file", "")] = read(other)
+            out.update(entries_from_steps(raw, files))
+        elif name == "probes.json":
+            from plugins.probe_plugin import parse_probes
+
+            for tid, st, _msg in parse_probes(raw):
+                out[tid] = {"PASS": "passed", "FAIL": "failed"}.get(st, "error")
         elif name == "zap.json":
             from plugins.zap_plugin import parse_zap
 

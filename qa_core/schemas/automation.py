@@ -103,9 +103,15 @@ class Defect(QAModel):
     changed_symbols: list[str] = Field(default_factory=list)
     suspected_owners: list[str] = Field(default_factory=list)
     dedupe_key: str
-    status: str = "draft"  # draft | filed | fixed | verified | closed
+    status: str = "draft"  # draft | approved | rejected | filed | fix_proposed | verified | reopened | closed
     tracker_ref: str | None = None
     created_at: datetime = Field(default_factory=now)
+    head_sha: str | None = None                       # build the defect was observed on
+    repro: dict[str, Any] = Field(default_factory=dict)  # {plugin, files, tests, selection}: enough to re-run on a fix
+    occurrences: list[dict[str, Any]] = Field(default_factory=list)  # later runs that hit the same dedupe key
+    history: list[dict[str, Any]] = Field(default_factory=list)      # lifecycle transitions {from, to, by, at, note}
+    fix_ref: str | None = None
+    fix_verification: dict[str, Any] = Field(default_factory=dict)
 
 
 class BundleRecord(QAModel):

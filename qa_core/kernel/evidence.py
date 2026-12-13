@@ -112,7 +112,7 @@ class EvidenceStore:
         return self._manifests.get(job_id)
 
     def status_for(self, ev: Evidence, *, candidate_build: str | None, trusted_keys: dict[str, Ed25519PublicKey],
-                   max_age: timedelta | None = None, impacted_changed_after: datetime | None = None) -> EvidenceStatus:
+                   max_age: timedelta | None = None, impacted_changed_after: datetime | None = None, at: datetime | None = None) -> EvidenceStatus:
         """Freshness/compatibility/trust classification used by gates (plan §9)."""
         m = self._manifests.get(ev.job_id)
         if m is None or m.runner_identity not in trusted_keys or not verify_attestation(m, trusted_keys[m.runner_identity]):
@@ -121,7 +121,7 @@ class EvidenceStore:
             return EvidenceStatus.UNTRUSTED
         if candidate_build and m.application_build_digest != candidate_build:
             return EvidenceStatus.INCOMPATIBLE
-        if max_age and now() - m.completed_at > max_age:
+        if max_age and (at or now()) - m.completed_at > max_age:
             return EvidenceStatus.STALE
         if impacted_changed_after and impacted_changed_after > m.completed_at:
             return EvidenceStatus.STALE

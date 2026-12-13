@@ -4,6 +4,7 @@ declares services (the product under test, dependencies, Toxiproxy): containers 
 reaches the outside. Jobs that need real egress are flagged in their labels until a host-allowlisting proxy lands."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import threading
@@ -41,8 +42,10 @@ PROBE_IMAGE = "alpine:3.20"
 class DockerRunner:
     name = "docker"
 
-    def __init__(self, source_dir: Path | None = None):
+    def __init__(self, source_dir: Path | None = None, egress_network: str | None = None):
         self.source_dir = source_dir
+        # the network the egress proxy uses to reach allowlisted hosts (default bridge = the host's internet access)
+        self.egress_network = egress_network or os.environ.get("QA_EGRESS_NETWORK", "bridge")
         if shutil.which("docker") is None:
             raise RuntimeError("docker not found; DockerRunner unavailable")
 
@@ -77,10 +80,57 @@ class DockerRunner:
     def _service_name(self, job: ExecutionJob, svc: ServiceSpec) -> str:
         return f"qa-{job.id}-{svc.name}"
 
+    def _ensure_network(self, job: ExecutionJob) -> str:
+        net = self._network_name(job)
+        exists = subprocess.run(["docker", "network", "inspect", net], capture_output=True, check=False).returncode == 0
+        if not exists:
+            subprocess.run(["docker", "network", "create", "--internal", net], capture_output=True, check=True, timeout=60)
+        return net
+
+    # -- egress through the allowlisting proxy -----------------------------------------------------
+    def _proxy_name(self, job: ExecutionJob) -> str:
+        return f"qa-{job.id}-egress"
+
+    def start_egress_proxy(self, job: ExecutionJob, hosts: list[str]) -> None:
+        """The job's only route out: a proxy on the job network that is also attached to the upstream network."""
+        from .egress_proxy import PROXY_ALIAS, PROXY_IMAGE, PROXY_PORT, PROXY_SCRIPT
+
+        net = self._ensure_network(job)
+        name = self._proxy_name(job)
+        cmd = ["docker", "run", "-d", "--name", name, "--network", net, "--network-alias", PROXY_ALIAS, "--read-only", "--tmpfs", "/tmp:rw,size=16m",
+               "--cpus", "0.5", "--memory", "128m", "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+               "--user", "65534:65534", "-e", "EGRESS_ALLOW=" + ",".join(hosts), "-e", f"EGRESS_PORT={PROXY_PORT}",
+               PROXY_IMAGE, "python3", "-u", "-c", PROXY_SCRIPT]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+        if proc.returncode != 0:
+            raise RuntimeError(f"egress proxy failed to start: {proc.stderr[-600:]}")
+        up = subprocess.run(["docker", "network", "connect", self.egress_network, name], capture_output=True, text=True, check=False, timeout=60)
+        if up.returncode != 0:
+            raise RuntimeError(f"egress proxy cannot join upstream network {self.egress_network}: {up.stderr[-400:]}")
+        spec = ServiceSpec(name=PROXY_ALIAS, image=PROXY_IMAGE, port=PROXY_PORT, health_path=None)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            r = subprocess.run(["docker", "run", "--rm", "--network", net, "--entrypoint", "sh", PROBE_IMAGE, "-c", f"nc -z {PROXY_ALIAS} {PROXY_PORT}"],
+                               capture_output=True, check=False, timeout=30)
+            if r.returncode == 0:
+                return
+            time.sleep(0.5)
+        raise RuntimeError(f"egress proxy {spec.name} not reachable")
+
+    def stop_egress_proxy(self, job: ExecutionJob, workdir: Path | None) -> None:
+        name = self._proxy_name(job)
+        if workdir is not None:
+            logs = subprocess.run(["docker", "logs", name], capture_output=True, check=False)
+            if logs.stdout:
+                try:
+                    (workdir / "egress.log").write_bytes(logs.stdout[-512_000:])
+                except OSError:
+                    pass
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+
     def start_services(self, job: ExecutionJob, workdir: Path) -> None:
         """Create the internal network and start every service; wait until each is healthy or fail the job before it runs."""
-        net = self._network_name(job)
-        subprocess.run(["docker", "network", "create", "--internal", net], capture_output=True, check=True, timeout=60)
+        net = self._ensure_network(job)
         src = job.source_dir or (str(self.source_dir) if self.source_dir else None)
         for svc in job.services:
             cmd = ["docker", "run", "-d", "--name", self._service_name(job, svc), "--network", net, "--network-alias", svc.name,
@@ -172,6 +222,15 @@ class DockerRunner:
             except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
                 self.stop_services(job, workdir)
                 return RunResult(exit_code=-2, stdout=b"", stderr=f"service startup failed: {e}".encode(), labels={"runner_error": "services"})
+        if egress_hosts:
+            try:
+                self.start_egress_proxy(job, egress_hosts)
+            except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                self.stop_egress_proxy(job, workdir)
+                if job.services:
+                    self.stop_services(job, workdir)
+                subprocess.run(["docker", "network", "rm", self._network_name(job)], capture_output=True, check=False)
+                return RunResult(exit_code=-2, stdout=b"", stderr=f"egress proxy startup failed: {e}".encode(), labels={"runner_error": "egress"})
         if on_ready is not None:
             on_ready()  # services are healthy: the Safety Controller may start watching before the experiment begins
         try:
@@ -179,8 +238,12 @@ class DockerRunner:
         finally:
             if on_finished is not None:
                 on_finished()  # the Safety Controller removes faults and verifies recovery while the services are still up
+            if egress_hosts:
+                self.stop_egress_proxy(job, workdir)
             if job.services:
                 self.stop_services(job, workdir)
+            elif egress_hosts:
+                subprocess.run(["docker", "network", "rm", self._network_name(job)], capture_output=True, check=False)
 
     def _run_container(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event, labels: dict[str, str]) -> RunResult:
         cmd = ["docker", "run", "--rm", "--name", self._container_name(job),
@@ -196,11 +259,20 @@ class DockerRunner:
             if k.isidentifier() and "\n" not in v:
                 cmd += ["-e", f"{k}={v}"]
         cmd += ["-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1"]
-        if job.services:
+        if egress_hosts:
+            from .egress_proxy import PROXY_ALIAS, PROXY_PORT
+
+            proxy = f"http://{PROXY_ALIAS}:{PROXY_PORT}"
+            no_proxy = ",".join(["localhost", "127.0.0.1", *[s.name for s in job.services]])
+            cmd += ["--network", self._network_name(job)]
+            for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                cmd += ["-e", f"{k}={proxy}"]
+            cmd += ["-e", f"NO_PROXY={no_proxy}", "-e", f"no_proxy={no_proxy}"]
+            labels["egress_enforcement"] = "allowlist-proxy"  # internal network; the proxy is the only route out
+            labels["egress_allow"] = ",".join(egress_hosts)
+        elif job.services:
             cmd += ["--network", self._network_name(job)]
             labels["egress_enforcement"] = "internal-network"  # services reachable by name; no route to the outside
-        elif egress_hosts:
-            labels["egress_enforcement"] = "phase0-bridge-no-host-allowlist"  # honest flag until proxy lands
         else:
             cmd += ["--network", "none"]
             labels["egress_enforcement"] = "none"
@@ -263,3 +335,34 @@ class LocalTrustedRunner:
 
     def cleanup(self, job: ExecutionJob) -> None:
         return None
+
+
+class ManualRunner:
+    """Evidence collected outside the sandbox by a person (manual executor) or an approved external executor enters the kernel here:
+    files staged under `<staging>/<job id>/` are copied into the job's work dir and the coordinator hashes, attests and audits them like any
+    other job. The runner executes nothing."""
+
+    name = "manual"
+
+    def __init__(self, staging_root: Path):
+        self.staging_root = staging_root
+
+    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event,
+            on_ready: Callable[[], None] | None = None, on_finished: Callable[[], None] | None = None) -> RunResult:
+        if job.image is not None:
+            raise ValueError("ManualRunner does not run container images")
+        src = self.staging_root / job.id
+        n = 0
+        if src.exists():
+            for f in sorted(src.rglob("*")):
+                if f.is_file() and not f.is_symlink():
+                    dest = workdir / f.relative_to(src)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(f, dest)
+                    n += 1
+            shutil.rmtree(src, ignore_errors=True)
+        return RunResult(0 if n else 3, f"{n} manual evidence file(s) collected\n".encode(), b"" if n else b"no evidence staged",
+                         labels={"egress_enforcement": "none", "executor": job.env.get("QA_EXECUTOR", "manual")})
+
+    def cleanup(self, job: ExecutionJob) -> None:
+        shutil.rmtree(self.staging_root / job.id, ignore_errors=True)

@@ -1,0 +1,15 @@
+# Release pack: gates judged on the defect ledger in addition to execution evidence. Enable per product with
+# `qa product config <id> policy_packs '["release"]'` (or several packs).
+gates:
+  - id: no_open_critical_defects
+    description: No open S1 defect for the product (draft, approved, filed, fix proposed or reopened).
+    applies_when: always
+    requires: {max_open_defects: {S1: 0}}
+    waivable: false
+    blocking: true
+  - id: open_major_defect_budget
+    description: At most two open S2 defects at release time.
+    applies_when: always
+    requires: {max_open_defects: {S2: 2}}
+    waivable: true
+    blocking: true

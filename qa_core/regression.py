@@ -91,7 +91,10 @@ def plan_regression(store: GraphStore, snap: Snapshot, base: Snapshot | None, ch
                 decisions.append(RegressionDecision(test_id=f"proposed:{s.node_id}", decision=D.ADD, reasons=["changed symbol is reached by no test"],
                                                     evidence=[s.node_id], risk=0.6))
     # sampled excluded tests
-    rng = random.Random(f"{seed}:{changeset.id}")
+    # seeded by the change's content (not its run id): the same change always samples the same tests, so a release assessment or a
+    # replay is repeatable, while different changes still sample different tests
+    content = "|".join([changeset.base_sha or "", changeset.head_sha or "", *sorted(f.path for f in changeset.files), *sorted(s.node_id for s in changeset.symbols)])
+    rng = random.Random(f"{seed}:{content}")
     sample = sorted(rng.sample(keep, k=max(1, round(len(keep) * sample_rate)))) if keep else []
     for d in decisions:
         if d.test_id in sample:

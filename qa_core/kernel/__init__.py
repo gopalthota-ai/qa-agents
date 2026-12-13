@@ -4,7 +4,7 @@ from .coordinator import Coordinator, KernelContext
 from .environments import PROD_DISRUPTIVE_DISABLED_MSG, AuthorizationDecision, EnvironmentRegistry
 from .evidence import EvidenceStore, RunnerIdentity, attest, verify_attestation
 from .permissions import Grant, PermissionBroker, PermissionDenied
-from .runner import DockerRunner, LocalTrustedRunner, RunResult
+from .runner import DockerRunner, LocalTrustedRunner, ManualRunner, RunResult
 
 __all__ = [
     "PROD_DISRUPTIVE_DISABLED_MSG",
@@ -17,6 +17,7 @@ __all__ = [
     "Grant",
     "KernelContext",
     "LocalTrustedRunner",
+    "ManualRunner",
     "PermissionBroker",
     "PermissionDenied",
     "RunResult",

@@ -165,7 +165,10 @@ def _n_plans(s: _S) -> dict:
 
 
 def _n_regression(s: _S) -> dict:
-    plan = plan_regression(s["svc"].store, s["snap"], s.get("base_snap"), s["changeset"], s["impact"], s["ctx"].product, s["cohorts"])
+    # per-product selection tuning (set by the continuous workflow when sampled/full runs show selection misses)
+    tuning = (s["svc"].product_config(s["product_id"]).get("regression") or {}) if s.get("product_id") else {}
+    plan = plan_regression(s["svc"].store, s["snap"], s.get("base_snap"), s["changeset"], s["impact"], s["ctx"].product, s["cohorts"],
+                           sample_rate=float(tuning.get("sample_rate", 0.05)))
     return {"regression": plan}
 
 
