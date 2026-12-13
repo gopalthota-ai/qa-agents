@@ -50,6 +50,8 @@ class ProductProfile(QAModel):
     ci_files: int = 0
     baseline_suites: list[str] = Field(default_factory=list)      # human: critical suites that always run
     critical_paths: list[str] = Field(default_factory=list)       # human: node ids that are business-critical
+    slos: dict[str, Any] = Field(default_factory=dict)            # human: {"default": {"p95_ms": 500, "error_rate": 0.01}, "GET /x": {"p95_ms": 200}}
+    dependencies: list[dict[str, Any]] = Field(default_factory=list)  # human/detected: [{name, kind: http|db|queue|cache, host, port, critical}]
     corrections: list[Correction] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
 
@@ -114,6 +116,7 @@ def refresh_profile(workspace: Path, store: GraphStore, snap: Snapshot, repo_roo
     if old:
         new.corrections = old.corrections
         new.baseline_suites = old.baseline_suites
+        new.slos, new.dependencies = old.slos, old.dependencies
         new.critical_paths = old.critical_paths
     new.apply_corrections()
     save_profile(workspace, new)

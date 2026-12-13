@@ -13,20 +13,26 @@ gates:
     blocking: true
   - id: performance_slo
     description: p95/p99 within SLO for impacted endpoints; BLOCKED when SLO undefined or not run.
-    applies_when: capability:load:MANDATORY
+    applies_when: capability:load:MANDATORY|RECOMMENDED
     requires: {capability_ids: [load, perf_regression], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 168}
     waivable: true
     blocking: true
   - id: security_scan
     description: SAST/SCA/secrets scans with zero critical findings.
     applies_when: capability:sast:MANDATORY|RECOMMENDED
-    requires: {capability_ids: [sast, sca, secrets_scanning], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72}
+    requires: {capability_ids: [sast, sca, secrets_scanning, dast], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 72}
     waivable: true
     blocking: true
   - id: chaos_recovery
     description: Every executed chaos experiment verified recovery.
-    applies_when: capability:chaos_experiment:MANDATORY
+    applies_when: capability:chaos_experiment:MANDATORY|RECOMMENDED
     requires: {capability_ids: [chaos_experiment, recovery], min_verified_results: 1, require_all_pass: true}
+    waivable: true
+    blocking: true
+  - id: ai_safety
+    description: AI features withstand prompt injection and do not leak system prompts or personal data (Promptfoo against the product).
+    applies_when: capability:prompt_injection:MANDATORY|RECOMMENDED
+    requires: {capability_ids: [prompt_injection, ai_data_leakage, guardrails], min_verified_results: 1, require_all_pass: true, max_evidence_age_hours: 168}
     waivable: true
     blocking: true
   - id: observability

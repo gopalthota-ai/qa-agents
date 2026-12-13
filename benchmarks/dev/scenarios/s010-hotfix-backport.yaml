@@ -6,8 +6,8 @@ change:
   kind: patch
   edits:
   - path: app/billing.py
-    find: '    tenant = get_db().one("SELECT plan FROM tenants WHERE id = ?", (tenant_id,))'
-    replace: "    tenant_id = tenant_id or order[\"tenant_id\"]\n    tenant = get_db().one(\"SELECT plan FROM tenants WHERE id = ?\", (tenant_id,))"
+    find: '    tenant = get_db().one("SELECT plan, region FROM tenants WHERE id = ?", (tenant_id,))'
+    replace: "    tenant_id = tenant_id or order[\"tenant_id\"]\n    tenant = get_db().one(\"SELECT plan, region FROM tenants WHERE id = ?\", (tenant_id,))"
 golden:
   impact_nodes:
   - symbol:app.billing.issue_invoice
@@ -28,7 +28,7 @@ golden:
   seeded_defects:
   - null-tenant-invoice
   detectable_by_execution: false
-  execution_note: "patch workflow: the defect is a backport conflict across version families, a planning-level finding; executable patch workflow lands in Phase 4"
+  execution_note: "patch workflow: the defect is a backport conflict across version families, a planning-level finding; executed per release branch by `qa patch run` (conflicts reported as patch:<branch>::apply, regression per version), not by a single-branch regression run"
   complete_impact: false
 safety_critical: false
 target_versions:

@@ -1,0 +1,17 @@
+# Security scan policy: which finding severities fail a scan result. Editable per organization (workspace overrides later).
+sast:
+  fail_on: [ERROR]              # semgrep severities: ERROR | WARNING | INFO
+  report: [WARNING]
+secrets_scanning:
+  fail_on_any: true
+  allow_rules: []               # gitleaks rule ids to ignore
+  allow_paths: ["tests/fixtures/", "examples/", "**/*.example", "**/*.sample", "**/test_*.py"]
+sca:
+  fail_on: [CRITICAL, HIGH]
+  report: [MEDIUM]
+  ignore_unfixed: false
+dast:
+  fail_on: [High]               # ZAP risk levels: High | Medium | Low | Informational
+  report: [Medium]
+  ignore_alerts: []             # ZAP plugin ids accepted for this product
+  max_scan_minutes: 5

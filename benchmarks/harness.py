@@ -90,8 +90,13 @@ def prepare_fixture(scn: dict[str, Any], dest: Path) -> Path:
 
 
 def apply_edits(scn: dict[str, Any], dest: Path) -> None:
+    """`find`/`replace` edits an existing file (the match must be unique); `content` creates or overwrites a file."""
     for e in scn.get("change", {}).get("edits") or []:
         path = dest / e["path"]
+        if e.get("content") is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(e["content"])
+            continue
         text = path.read_text()
         n = text.count(e["find"])
         if n != 1:

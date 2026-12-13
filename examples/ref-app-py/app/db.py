@@ -1,6 +1,7 @@
 """SQLite-backed store. Raw SQL on purpose: the analyzers learn table access from it."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -11,7 +12,8 @@ class Database:
     def __init__(self, url: str = ":memory:") -> None:
         self.conn = sqlite3.connect(url, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(SCHEMA)
+        if not self.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tenants'").fetchone():
+            self.conn.executescript(SCHEMA)  # a pre-migrated DATABASE_URL keeps its schema; a fresh one gets the baseline
 
     def query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, params).fetchall()
@@ -31,11 +33,17 @@ _db: Database | None = None
 def get_db() -> Database:
     global _db
     if _db is None:
-        _db = Database()
+        _db = Database(os.environ.get("DATABASE_URL", ":memory:"))
     return _db
 
 
 def reset_db() -> Database:
+    """Fresh state for tests. In memory: a new database. File-backed (DATABASE_URL set, e.g. a pre-migrated copy): keep the schema, delete rows."""
     global _db
-    _db = Database()
+    url = os.environ.get("DATABASE_URL", ":memory:")
+    _db = Database(url)
+    if url != ":memory:":
+        for (t,) in _db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\'").fetchall():
+            _db.conn.execute(f'DELETE FROM "{t}"')
+        _db.conn.commit()
     return _db

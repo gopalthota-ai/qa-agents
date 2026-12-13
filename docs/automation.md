@@ -67,13 +67,14 @@ assertions and tests with skip/xfail markers.
 
 | Command | Measures | Dev baseline |
 |---|---|---|
-| `qa bench regression [--all]` | executes the selection and the full suite per scenario in the sandbox: selection false-negative rate, seeded-defect detection, compile/execution rates | `benchmarks/baselines/dev-regression.md`: FN 0/8, detection 6/6 executable seeded defects, compile 1.0, execution 0.88 |
+| `qa bench regression [--all]` | executes the selection and the full suite per scenario in the sandbox: selection false-negative rate, seeded-defect detection, compile/execution rates | `benchmarks/baselines/dev-regression.md`: 32 scenarios, 0 selection misses, detection 1.0 on executable seeded defects, compile 1.0, execution 0.91 |
 | `qa bench classifier` | classifier accuracy on `benchmarks/dev/failures/` (42 labelled outputs) | 1.0 (the dataset and the rules were written together; the held-out split is the real test) |
 | `qa bench repairs` | diff checker on `benchmarks/dev/repairs/` (14 prohibited, 6 allowed) | 100% prohibited blocked, 100% allowed passed |
 
 Four seeded defects are declared `detectable_by_execution: false` with the reason in the scenario (migration not run
 by the fixture's tests, worker loop without a surface, backport conflict, salt change on a fresh database); they are
-listed in the report and are Phase 4 work, not counted as detected.
+listed in the report and are not counted as detected. Phase 4 adds the executions that catch them: migration round trips (s002), the
+executable patch workflow (s010), and chaos (s031) and secret scanning (s032) for the later scenarios. See `docs/enterprise-execution.md`.
 
 ## Safety properties exercised
 

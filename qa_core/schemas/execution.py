@@ -51,6 +51,40 @@ class ResourceQuota(QAModel):
     egress_hosts: list[str] = Field(default_factory=list)  # default-deny; kernel intersects with env.allowed_hosts
 
 
+class ServiceSpec(QAModel):
+    """A container started on the job's private, egress-free network before the job runs (the product under test, a dependency,
+    a Toxiproxy in front of it). Reachable from the job container as http://<name>:<port>."""
+
+    name: str
+    image: str
+    command: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    port: int
+    health_path: str | None = None          # GET returning 2xx/3xx when ready; None = wait for the port only
+    startup_timeout_s: int = 90
+    cpus: float = 1.0
+    memory_mb: int = 1024
+    writable: bool = False                   # most services run read-only with a tmpfs /tmp; databases need a writable layer
+    source_mount: bool = False               # also mount the product source read-only at /src
+    oneshot: bool = False                    # run to completion (exit 0) before the job starts, e.g. configure a proxy or migrate a database
+
+
+class SafetyEnvelope(QAModel):
+    """Hard limits the independent Safety Controller enforces around a disruptive job (plan §10). All times in seconds."""
+
+    max_duration_s: int = 300
+    grace_s: int = 30
+    health_service: str                      # ServiceSpec.name whose health is the steady-state signal
+    health_path: str = "/health"
+    health_interval_s: float = 2.0
+    max_consecutive_unhealthy: int = 3       # abort threshold
+    recovery_probes: int = 3                 # consecutive healthy probes that prove recovery
+    recovery_timeout_s: int = 60
+    proxy_service: str | None = None         # Toxiproxy ServiceSpec.name whose toxics are removed on abort/finish
+    allowed_targets: list[str] = Field(default_factory=list)   # services the experiment may degrade
+    max_affected: int = 1
+
+
 class ExecutionJob(QAModel):
     id: str = Field(default_factory=lambda: new_id("job"))
     workspace_id: str
@@ -65,6 +99,8 @@ class ExecutionJob(QAModel):
     inputs: dict[str, str] = Field(default_factory=dict)       # relative path -> text, materialised in the work area before the run
     source_dir: str | None = None                              # host path mounted read-only at /src (generated code never writes there)
     env: dict[str, str] = Field(default_factory=dict)          # non-secret environment variables for the sandbox
+    services: list[ServiceSpec] = Field(default_factory=list)  # started on a private network before the job; torn down after
+    safety: SafetyEnvelope | None = None                       # required for DISRUPTIVE jobs; enforced out-of-process
     approval_id: str | None = None
     repository_commits: dict[str, str] = Field(default_factory=dict)  # repo -> sha
     application_build_digest: str | None = None

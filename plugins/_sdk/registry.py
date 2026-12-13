@@ -30,11 +30,19 @@ def plugins_for_capability(capability_id: str) -> list[Any]:
 def _load_first_party() -> None:
     if _FACTORIES:
         return
+    from plugins.chaos_plugin import ChaosPlugin
+    from plugins.gitleaks_plugin import GitleaksPlugin
     from plugins.hello import HelloPlugin
     from plugins.k6_plugin import K6Plugin
+    from plugins.migration_plugin import MigrationPlugin
     from plugins.playwright_plugin import PlaywrightPlugin
+    from plugins.promptfoo_plugin import PromptfooPlugin
     from plugins.pytest_plugin import PytestPlugin
+    from plugins.schemathesis_plugin import SchemathesisPlugin
+    from plugins.semgrep_plugin import SemgrepPlugin
+    from plugins.trivy_plugin import TrivyPlugin
     from plugins.vitest_plugin import VitestPlugin
+    from plugins.zap_plugin import ZapPlugin
 
-    for cls in (HelloPlugin, PytestPlugin, VitestPlugin, PlaywrightPlugin, K6Plugin):
+    for cls in (HelloPlugin, PytestPlugin, VitestPlugin, PlaywrightPlugin, K6Plugin, ChaosPlugin, SemgrepPlugin, GitleaksPlugin, TrivyPlugin, MigrationPlugin, SchemathesisPlugin, PromptfooPlugin, ZapPlugin):
         _FACTORIES[cls.meta.id] = cls

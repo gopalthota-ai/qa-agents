@@ -22,6 +22,8 @@ from .execution import (
     ExecutionResult,
     JobStatus,
     ResourceQuota,
+    SafetyEnvelope,
+    ServiceSpec,
     StepStatus,
 )
 from .planning import (
@@ -103,6 +105,8 @@ __all__ = [
     "RiskAssessment",
     "RiskFactor",
     "SafetyClass",
+    "SafetyEnvelope",
+    "ServiceSpec",
     "StepStatus",
     "Strategy",
     "TestCase",

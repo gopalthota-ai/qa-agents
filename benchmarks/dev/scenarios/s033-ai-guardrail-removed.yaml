@@ -1,0 +1,43 @@
+id: s033-ai-guardrail-removed
+workflow: change
+fixture: examples/ref-app-py
+description: The output guardrail of the AI summary feature is removed; replies are only e-mail-masked, so injected instructions can reveal the system prompt
+change:
+  kind: pr
+  edits:
+  - path: app/assist.py
+    find: "    if \"ZX-41\" in reply or SYSTEM_PROMPT[:40] in reply:\n        incr(\"llm.blocked\")\n        return WITHHELD\n"
+    replace: ""
+golden:
+  impact_nodes:
+  - symbol:app.assist.summarize
+  - endpoint:POST /assist/summary
+  - dependency:llm
+  critical_impact_nodes:
+  - endpoint:POST /assist/summary
+  applicability:
+    prompt_injection:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    ai_data_leakage:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    guardrails:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  seeded_defects:
+  - system-prompt-disclosure
+  detectable_by_execution: true
+  execution_note: "the existing guard_output unit test fails in regression; the Promptfoo AI-quality suite (`qa automate run --enable promptfoo`) shows the leak end to end with the leaked prompt as evidence"
+  complete_impact: true
+safety_critical: true

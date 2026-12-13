@@ -1,0 +1,143 @@
+# Offline baseline ruleset shipped with qa-agents (no registry download inside the sandbox). Organizations extend it with their own
+# rules or registry packs via product config: config.security.semgrep_configs. Severities: ERROR fails the sast result, WARNING is reported.
+rules:
+  - id: qa.python.sql-injection-format
+    languages: [python]
+    severity: ERROR
+    message: SQL built with string formatting or concatenation; use parameters
+    metadata: {cwe: "CWE-89", capability: sast}
+    patterns:
+      - pattern-either:
+          - pattern: $DB.execute(f"...", ...)
+          - pattern: $DB.execute("..." % ..., ...)
+          - pattern: $DB.execute("...".format(...), ...)
+          - pattern: $DB.execute("..." + $X, ...)
+          - pattern: $DB.query(f"...", ...)
+          - pattern: $DB.one(f"...", ...)
+  - id: qa.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess with shell=True and a non-constant command enables command injection
+    metadata: {cwe: "CWE-78", capability: sast}
+    patterns:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern-not: subprocess.$F("...", shell=True, ...)
+  - id: qa.python.eval-exec
+    languages: [python]
+    severity: ERROR
+    message: eval/exec on dynamic input
+    metadata: {cwe: "CWE-95", capability: sast}
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: exec($X)
+  - id: qa.python.pickle-load
+    languages: [python]
+    severity: ERROR
+    message: pickle deserialization of untrusted data allows code execution
+    metadata: {cwe: "CWE-502", capability: sast}
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+  - id: qa.python.yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: yaml.load without a safe Loader
+    metadata: {cwe: "CWE-502", capability: sast}
+    patterns:
+      - pattern: yaml.load($X)
+  - id: qa.python.weak-hash-for-password
+    languages: [python]
+    severity: ERROR
+    message: MD5/SHA1 used where a password or secret is hashed; use a password hash (argon2, bcrypt, scrypt, pbkdf2)
+    metadata: {cwe: "CWE-916", capability: sast}
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+  - id: qa.python.hardcoded-credential
+    languages: [python]
+    severity: ERROR
+    message: credential assigned from a literal
+    metadata: {cwe: "CWE-798", capability: sast}
+    patterns:
+      - pattern-either:
+          - pattern: $PASSWORD = "..."
+          - pattern: $SECRET = "..."
+      - metavariable-regex: {metavariable: $PASSWORD, regex: "(?i)^(?!.*(_path|_url|_field|_name|_header|_hint|_prompt|_label|_env|_key_name)).*(password|passwd|secret_key|api_key|private_key|access_token|auth_token)$"}
+      - metavariable-regex: {metavariable: $SECRET, regex: "(?i)^(?!.*(_path|_url|_field|_name|_header|_hint|_prompt|_label|_env|_key_name)).*(password|passwd|secret_key|api_key|private_key|access_token|auth_token)$"}
+      - pattern-not: $PASSWORD = ""
+      - pattern-not: $SECRET = ""
+  - id: qa.python.http-call-without-timeout
+    languages: [python]
+    severity: ERROR
+    message: outbound HTTP call without a bounded timeout; a slow dependency stalls the caller
+    metadata: {cwe: "CWE-400", capability: sast, capability_also: retry_timeout}
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$M(...)
+              - pattern: httpx.$M(...)
+          - pattern-not: requests.$M(..., timeout=$T, ...)
+          - pattern-not: httpx.$M(..., timeout=$T, ...)
+          - metavariable-regex: {metavariable: $M, regex: "^(get|post|put|patch|delete|head|request)$"}
+      - pattern: requests.$M(..., timeout=None, ...)
+      - pattern: httpx.$M(..., timeout=None, ...)
+  - id: qa.python.jwt-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: JWT signature verification disabled
+    metadata: {cwe: "CWE-347", capability: sast}
+    pattern-either:
+      - pattern: jwt.decode(..., verify=False, ...)
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)' 
+  - id: qa.python.debug-enabled
+    languages: [python]
+    severity: WARNING
+    message: debug mode enabled in application code
+    metadata: {cwe: "CWE-489", capability: sast}
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ...)
+      - pattern: DEBUG = True
+  - id: qa.js.eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval / new Function on dynamic input
+    metadata: {cwe: "CWE-95", capability: sast}
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: new Function(...)
+  - id: qa.js.innerhtml-assignment
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: innerHTML assignment from a non-literal; XSS unless sanitized
+    metadata: {cwe: "CWE-79", capability: sast}
+    patterns:
+      - pattern: $EL.innerHTML = $X
+      - pattern-not: $EL.innerHTML = "..."
+  - id: qa.js.child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: child_process.exec with a dynamic command string
+    metadata: {cwe: "CWE-78", capability: sast}
+    patterns:
+      - pattern-either:
+          - pattern: exec(`...${$X}...`, ...)
+          - pattern: execSync(`...${$X}...`, ...)
+          - pattern: exec($X + $Y, ...)
+  - id: qa.js.hardcoded-credential
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: credential assigned from a literal
+    metadata: {cwe: "CWE-798", capability: sast}
+    patterns:
+      - pattern-either:
+          - pattern: const $NAME = "..."
+          - pattern: let $NAME = "..."
+          - pattern: $OBJ.$NAME = "..."
+      - metavariable-regex: {metavariable: $NAME, regex: "(?i)^(?!.*(_path|_url|_field|_name|_header|_hint|_label)).*(password|passwd|secret|api_?key|private_?key|access_?token|auth_?token)$"}
+      - pattern-not: const $NAME = ""
+  - id: qa.js.jwt-verify-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: JWT decoded without verification
+    metadata: {cwe: "CWE-347", capability: sast}
+    pattern: jwt.decode(...)

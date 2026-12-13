@@ -74,11 +74,17 @@ def impact(store: GraphStore, snapshot_id: str, seeds: list[str], max_depth: int
                 frontier.append((e.dst, depth + 1, [*via, "DEFINES"], conf * e.confidence, True))  # flag definitions changed
             elif include_co_change and e.type == EdgeType.CO_CHANGES:
                 frontier.append((e.dst, depth + 1, [*via, e.type.value], conf * e.confidence * 0.5, True))
-        # tables/flags/boundaries the changed thing touches are "affected scope": recorded, never expanded
+        # tables/flags/boundaries/external dependencies the changed thing touches are "affected scope": recorded, never expanded
         if depth == 0:
             for e in out_adj.get(nid, []):
-                if e.type in (EdgeType.READS, EdgeType.WRITES, EdgeType.GUARDED_BY, EdgeType.SCOPED_BY, EdgeType.DEFINES, EdgeType.MIGRATES):
+                if e.type in (EdgeType.READS, EdgeType.WRITES, EdgeType.GUARDED_BY, EdgeType.SCOPED_BY, EdgeType.DEFINES, EdgeType.MIGRATES) or (
+                        e.type == EdgeType.CALLS and e.dst.startswith("dependency:")):
                     frontier.append((e.dst, depth + 1, [*via, e.type.value], conf * e.confidence, False))
+    # an impacted endpoint whose request runs through a model call is an AI feature: the model dependency is affected scope
+    for ep in [i for i in list(seen.values()) if i.node.type == NodeType.ENDPOINT]:
+        for dep in _llm_reached(store, snapshot_id, ep.node.id, out_adj):
+            if dep not in seen and (dn := store.node(snapshot_id, dep)) is not None:
+                seen[dep] = Impacted(node=dn, depth=ep.depth + 1, via=[*ep.via, "AI_FEATURE"], confidence=ep.confidence * 0.8)
     impacted = [i for i in seen.values() if i.node.id not in seeds]
     boundaries = sorted({e.dst for i in seen.values() for e in out_adj.get(i.node.id, []) if e.type == EdgeType.SCOPED_BY})
     flags = sorted({e.dst for i in seen.values() for e in out_adj.get(i.node.id, []) if e.type == EdgeType.GUARDED_BY})
@@ -120,3 +126,26 @@ def evaluate_impact(store: GraphStore, snapshot_id: str, cases: list[dict]) -> d
     return {"cases": len(cases), "recall": round(tp / (tp + fn), 3) if tp + fn else 1.0,
             "precision_on_complete_cases": round(complete_tp / (complete_tp + fp), 3) if complete_tp + fp else None,
             "critical_recall": round(crit_hit / crit_total, 3) if crit_total else 1.0, "failures": failures}
+
+
+def _llm_reached(store: GraphStore, snapshot_id: str, endpoint_id: str, out_adj, depth: int = 5) -> list[str]:
+    frontier = [e.dst for e in out_adj.get(endpoint_id, []) if e.type == EdgeType.ROUTES_TO]
+    seen: set[str] = set()
+    found: list[str] = []
+    for _ in range(depth + 1):
+        nxt: list[str] = []
+        for sid in frontier:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            for e in out_adj.get(sid, []):
+                if e.type != EdgeType.CALLS:
+                    continue
+                if e.dst.startswith("dependency:"):
+                    n = store.node(snapshot_id, e.dst)
+                    if n is not None and n.attrs.get("kind") == "llm" and e.dst not in found:
+                        found.append(e.dst)
+                elif e.dst.startswith("symbol:"):
+                    nxt.append(e.dst)
+        frontier = nxt
+    return found

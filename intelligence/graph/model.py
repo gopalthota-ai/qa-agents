@@ -20,6 +20,7 @@ class NodeType(StrEnum):
     FLAG = "flag"
     COMPONENT = "component"    # UI component / client
     PACKAGE = "package"        # external dependency
+    DEPENDENCY = "dependency"  # external service the code calls (HTTP API, broker, cache, third-party)
     BOUNDARY = "boundary"      # tenant boundary, auth boundary
     MIGRATION = "migration"
     CONFIG = "config"

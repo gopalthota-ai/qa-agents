@@ -33,7 +33,7 @@ def indexed():
 def test_full_index_scores_and_counts(indexed):
     store, snap = indexed
     c = store.counts(snap.id)
-    assert c["nodes.endpoint"] == 12 and c["nodes.test"] == 14 and c["nodes.table"] == 6
+    assert c["nodes.endpoint"] == 13 and c["nodes.test"] == 18 and c["nodes.table"] == 6
     assert snap.scores.knowledge_completeness >= 0.95
     assert snap.scores.dependency_resolution >= 0.85
     assert snap.scores.test_mapping >= 0.9
@@ -145,7 +145,7 @@ def test_incremental_reindex_updates_dependants(tmp_path):
 def test_profile_detection_and_corrections(tmp_path, indexed):
     store, snap = indexed
     prof = refresh_profile(tmp_path, store, snap, REF)
-    assert prof.tenancy == "multi-tenant" and prof.endpoints == 12 and "FastAPI" in prof.frameworks
+    assert prof.tenancy == "multi-tenant" and prof.endpoints == 13 and "FastAPI" in prof.frameworks
     assert "password_hash" in prof.sensitive_fields
     corrected = correct(tmp_path, "ref-app-py", "tenancy", "single-tenant", reason="test")
     assert corrected.tenancy == "single-tenant"

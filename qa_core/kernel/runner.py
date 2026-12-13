@@ -1,16 +1,19 @@
 """Sandboxed runners. DockerRunner: quotas, read-only source, default-deny network, no credentials in image.
-Phase 0 enforces egress as all-or-nothing (`--network none` when no hosts are authorized); a host-allowlisting
-egress proxy is a Phase 3 deliverable and until then any job that needs egress is flagged in its labels."""
+Egress is all-or-nothing: `--network none` when no hosts are authorized, or a job-private *internal* network when the job
+declares services (the product under test, dependencies, Toxiproxy): containers reach each other by name and nothing
+reaches the outside. Jobs that need real egress are flagged in their labels until a host-allowlisting proxy lands."""
 from __future__ import annotations
 
 import shutil
 import subprocess
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Protocol
 
-from qa_core.schemas import ExecutionJob
+from qa_core.schemas import ExecutionJob, ServiceSpec
 
 
 @dataclass
@@ -26,9 +29,13 @@ class RunResult:
 class Runner(Protocol):
     name: str
 
-    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event) -> RunResult: ...
+    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event,
+            on_ready: Callable[[], None] | None = None, on_finished: Callable[[], None] | None = None) -> RunResult: ...
 
     def cleanup(self, job: ExecutionJob) -> None: ...
+
+
+PROBE_IMAGE = "alpine:3.20"
 
 
 class DockerRunner:
@@ -52,8 +59,9 @@ class DockerRunner:
                 raise RuntimeError(f"workdir root {key} is not shared with Docker; set QA_WORKSPACE under a shared path")
             return
         marker = workdir / ".mount-probe"
-        subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "65534:65534",
-                        "-v", f"{workdir}:/work:rw", image, "sh", "-c", "echo ok > /work/.mount-probe"],
+        # `--entrypoint sh`: tool images (k6, trivy, semgrep...) have their own entrypoints and would not run the probe
+        subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "65534:65534", "--entrypoint", "sh",
+                        "-v", f"{workdir}:/work:rw", image, "-c", "echo ok > /work/.mount-probe"],
                        capture_output=True, check=False, timeout=60)
         ok = marker.exists()
         if ok:
@@ -62,11 +70,119 @@ class DockerRunner:
         if not ok:
             raise RuntimeError(f"workdir root {key} is not shared with Docker; set QA_WORKSPACE under a shared path")
 
-    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event) -> RunResult:
+    # -- services on a private network -------------------------------------------------------------
+    def _network_name(self, job: ExecutionJob) -> str:
+        return f"qa-net-{job.id}"
+
+    def _service_name(self, job: ExecutionJob, svc: ServiceSpec) -> str:
+        return f"qa-{job.id}-{svc.name}"
+
+    def start_services(self, job: ExecutionJob, workdir: Path) -> None:
+        """Create the internal network and start every service; wait until each is healthy or fail the job before it runs."""
+        net = self._network_name(job)
+        subprocess.run(["docker", "network", "create", "--internal", net], capture_output=True, check=True, timeout=60)
+        src = job.source_dir or (str(self.source_dir) if self.source_dir else None)
+        for svc in job.services:
+            cmd = ["docker", "run", "-d", "--name", self._service_name(job, svc), "--network", net, "--network-alias", svc.name,
+                   "--cpus", str(svc.cpus), "--memory", f"{svc.memory_mb}m", "--pids-limit", "512",
+                   "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "-e", "HOME=/tmp"]
+            if not svc.writable:
+                cmd += ["--read-only", "--tmpfs", "/tmp:rw,size=512m"]
+            if svc.source_mount and src:
+                cmd += ["-v", f"{src}:/src:ro"]
+            for k, v in svc.env.items():
+                if k.isidentifier() and "\n" not in v:
+                    cmd += ["-e", f"{k}={v}"]
+            cmd += [svc.image, *svc.command]
+            if svc.oneshot:
+                # ordering matters: a one-shot step (proxy setup, migration) runs after the services declared before it are healthy
+                for earlier in job.services[: job.services.index(svc)]:
+                    if not earlier.oneshot:
+                        self._wait_healthy(job, earlier)
+                cmd.remove("-d")
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=svc.startup_timeout_s)
+                if workdir is not None and (proc.stdout or proc.stderr):
+                    (workdir / f"service-{svc.name}.log").write_text((proc.stdout + proc.stderr)[-200_000:])
+                if proc.returncode != 0:
+                    raise RuntimeError(f"one-shot service {svc.name} failed (exit {proc.returncode}): {(proc.stderr or proc.stdout)[-800:]}")
+                continue
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError(f"service {svc.name} failed to start: {proc.stderr[-800:]}")
+        for svc in job.services:
+            if not svc.oneshot:
+                self._wait_healthy(job, svc)
+
+    def probe(self, job: ExecutionJob, svc: ServiceSpec, path: str | None = None, timeout_s: int = 5) -> bool:
+        """Health probe from inside the network (the host cannot reach an internal network). Uses the service's own image when it
+        ships wget/curl/python, else a throwaway alpine."""
+        url = f"http://{svc.name}:{svc.port}{path or svc.health_path or '/'}"
+        script = (f"if command -v wget >/dev/null; then wget -q -T {timeout_s} -O /dev/null {url}; "
+                  f"elif command -v curl >/dev/null; then curl -fsS -m {timeout_s} -o /dev/null {url}; "
+                  f"elif command -v python3 >/dev/null; then python3 -c 'import urllib.request,sys; urllib.request.urlopen(\"{url}\", timeout={timeout_s})'; "
+                  f"else exit 90; fi")
+        for image in (svc.image, PROBE_IMAGE):
+            r = subprocess.run(["docker", "run", "--rm", "--network", self._network_name(job), "--entrypoint", "sh", image, "-c", script],
+                               capture_output=True, check=False, timeout=timeout_s + 20)
+            if r.returncode == 0:
+                return True
+            # 90: no http client in the image; 125-127 / "not found": the image has no shell at all (distroless). Both fall back to alpine.
+            if r.returncode in (90, 125, 126, 127) or b"not found" in r.stderr or b"no such file" in r.stderr.lower():
+                continue
+            return False
+        return False
+
+    def _wait_healthy(self, job: ExecutionJob, svc: ServiceSpec) -> None:
+        deadline = time.time() + svc.startup_timeout_s
+        while time.time() < deadline:
+            state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self._service_name(job, svc)], capture_output=True, text=True, check=False)
+            if state.stdout.strip() != "true":
+                logs = subprocess.run(["docker", "logs", "--tail", "40", self._service_name(job, svc)], capture_output=True, text=True, check=False)
+                raise RuntimeError(f"service {svc.name} exited during startup: {(logs.stderr or logs.stdout)[-800:]}")
+            if self.probe(job, svc):
+                return
+            time.sleep(1.0)
+        raise RuntimeError(f"service {svc.name} not healthy within {svc.startup_timeout_s}s")
+
+    def stop_services(self, job: ExecutionJob, workdir: Path | None = None) -> None:
+        for svc in job.services:
+            if svc.oneshot:
+                continue
+            name = self._service_name(job, svc)
+            if workdir is not None:
+                logs = subprocess.run(["docker", "logs", "--tail", "2000", name], capture_output=True, check=False)
+                data = logs.stdout + logs.stderr
+                if data:
+                    try:
+                        (workdir / f"service-{svc.name}.log").write_bytes(data[-512_000:])
+                    except OSError:
+                        pass
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+        subprocess.run(["docker", "network", "rm", self._network_name(job)], capture_output=True, check=False)
+
+    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event,
+            on_ready: Callable[[], None] | None = None, on_finished: Callable[[], None] | None = None) -> RunResult:
         if not job.image:
             raise ValueError("DockerRunner requires job.image")
         labels: dict[str, str] = {}
         self._assert_mount_roundtrip(workdir, job.image)
+        if job.services:
+            try:
+                self.start_services(job, workdir)
+            except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                self.stop_services(job, workdir)
+                return RunResult(exit_code=-2, stdout=b"", stderr=f"service startup failed: {e}".encode(), labels={"runner_error": "services"})
+        if on_ready is not None:
+            on_ready()  # services are healthy: the Safety Controller may start watching before the experiment begins
+        try:
+            return self._run_container(job, workdir, egress_hosts, cancel, labels)
+        finally:
+            if on_finished is not None:
+                on_finished()  # the Safety Controller removes faults and verifies recovery while the services are still up
+            if job.services:
+                self.stop_services(job, workdir)
+
+    def _run_container(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event, labels: dict[str, str]) -> RunResult:
         cmd = ["docker", "run", "--rm", "--name", self._container_name(job),
                "--cpus", str(job.quota.cpus), "--memory", f"{job.quota.memory_mb}m",
                "--pids-limit", "512", "--read-only", "--tmpfs", f"/tmp:rw,size={job.quota.disk_mb}m",
@@ -80,7 +196,10 @@ class DockerRunner:
             if k.isidentifier() and "\n" not in v:
                 cmd += ["-e", f"{k}={v}"]
         cmd += ["-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1"]
-        if egress_hosts:
+        if job.services:
+            cmd += ["--network", self._network_name(job)]
+            labels["egress_enforcement"] = "internal-network"  # services reachable by name; no route to the outside
+        elif egress_hosts:
             labels["egress_enforcement"] = "phase0-bridge-no-host-allowlist"  # honest flag until proxy lands
         else:
             cmd += ["--network", "none"]
@@ -114,6 +233,8 @@ class DockerRunner:
 
     def cleanup(self, job: ExecutionJob) -> None:
         subprocess.run(["docker", "rm", "-f", self._container_name(job)], capture_output=True, check=False)
+        if job.services:
+            self.stop_services(job)
 
 
 class LocalTrustedRunner:
@@ -121,9 +242,12 @@ class LocalTrustedRunner:
 
     name = "local-trusted"
 
-    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event) -> RunResult:
+    def run(self, job: ExecutionJob, workdir: Path, egress_hosts: list[str], cancel: threading.Event,
+            on_ready: Callable[[], None] | None = None, on_finished: Callable[[], None] | None = None) -> RunResult:
         if job.image is not None:
             raise ValueError("LocalTrustedRunner does not run container images")
+        if on_ready is not None:
+            on_ready()
         if job.command and job.command[0] == "sleep":
             # cooperative sleep used by tests to exercise cancellation and timeouts
             total = float(job.command[1]) if len(job.command) > 1 else 0.0

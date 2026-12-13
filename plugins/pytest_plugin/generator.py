@@ -73,6 +73,13 @@ def _creator_for(ep: dict[str, Any], endpoints: list[dict[str, Any]]) -> dict[st
     for other in endpoints:
         if other["method"] == "POST" and other["path"] == prefix and other.get("body_model"):
             return other
+    # /invoices/from-order/{order_id}: the parameter names the resource -> the POST that creates an order
+    stem = re.sub(r"_?(id|uuid|key)$", "", (ep.get("path_params") or [""])[0]).lower()
+    if stem:
+        for other in endpoints:
+            last = other["path"].rstrip("/").rsplit("/", 1)[-1].lower()
+            if other["method"] == "POST" and not other.get("path_params") and other.get("body_model") and last in (stem, stem + "s", stem + "es"):
+                return other
     return None
 
 
@@ -290,3 +297,96 @@ def render_file(sources: list[str], conv: PytestConventions, needs_pytest: bool)
         head.append("")
     body = "\n".join(head) + HELPERS + "\n\n" + "\n\n".join(s.rstrip() + "\n" for s in sources)
     return body
+
+
+# -- tenancy & authorization matrix ------------------------------------------------------------------------
+def gen_tenancy_matrix(endpoints: list[dict[str, Any]], conv: PytestConventions) -> list[GenOut]:
+    """Every tenant-scoped endpoint x every identity class the product distinguishes: own tenant (served), another tenant (never the
+    other tenant's rows), spoofed tenant header (refused), anonymous (refused), and each role the endpoint does not allow (refused).
+    Generated for the whole product, not only the impacted endpoints, when tenant isolation is mandatory for the change."""
+    client = conv.client_fixture or "client"
+    pair = conv.two_tenants()
+    priv = conv.most_privileged()
+    out: list[GenOut] = []
+    scoped = [e for e in endpoints if e.get("authenticated") and (e.get("tenant_scoped") or e.get("roles"))]
+    for ep in scoped:
+        method, path, params = ep["method"].lower(), ep["path"], ep.get("path_params", [])
+        name_base = f"{method}_{slug(path) or 'root'}"
+        trace = f"# qa-trace: capability=tenant_isolation matrix=1 nodes={ep['id']}"
+        meta = {"case_id": None, "capability_id": "tenant_isolation", "node_ids": [ep["id"]], "policy": True, "matrix": "tenancy"}
+        body = ep.get("body_model")
+        body_arg = f", json={sample_payload(body)}" if body and method in ("post", "put", "patch") else ""
+        object_less = False
+        if params and not (_creator_for(ep, endpoints) and priv):
+            # no way to obtain a real object: the identity rows that need none (anonymous) still run, on a placeholder id
+            object_less = True
+            setup_tpl = "".join(f"    {slug(p)} = \"qa-placeholder-{i}\"\n" for i, p in enumerate(params))
+            call = f"{client}.{method}(f\"{_fill_path(path, params)}\"{body_arg}"
+        elif params:
+            creator = _creator_for(ep, endpoints)
+            filled = _fill_path(path, params)
+            setup_tpl = (f"    created = {client}.post(\"{creator['path']}\", json={sample_payload(creator['body_model'])}, headers=OWNER)\n"
+                         f"    assert created.status_code in (200, 201), created.text\n    {slug(params[0])} = created.json()[\"id\"]\n"
+                         + "".join(f"    {slug(p)} = {sample_value(p, 'str')}\n" for p in params[1:]))
+            call = f"{client}.{method}(f\"{filled}\"{body_arg}"
+        else:
+            setup_tpl, call = "", f"{client}.{method}(\"{path}\"{body_arg}"
+        if ep.get("tenant_scoped") and pair and not object_less:
+            a, b = pair
+            fn = f"test_matrix_{name_base}_other_tenant_sees_nothing_of_mine"
+            if params:
+                # an object created by tenant A must not be reachable by tenant B
+                src = f'''{trace}
+def {fn}({_fixtures(a, b, client=client)}):
+    """Tenancy matrix: a {method.upper()} on tenant A's object by tenant B must be refused or not found, never served."""
+    OWNER = {a.fixture}
+{setup_tpl}    r = {call}, headers={b.fixture})
+    assert r.status_code in (403, 404), f"tenant B reached tenant A's object: {{r.status_code}} {{r.text[:200]}}"
+'''
+            elif method == "get":
+                src = f'''{trace}
+def {fn}({_fixtures(a, b, client=client)}):
+    """Tenancy matrix: rows served to tenant A and tenant B never overlap."""
+    ra = {client}.get("{path}", headers={a.fixture})
+    rb = {client}.get("{path}", headers={b.fixture})
+    assert ra.status_code < 500 and rb.status_code < 500, (ra.status_code, rb.status_code)
+    rows_a, rows_b = _rows(ra), _rows(rb)
+    assert not (rows_a & rows_b), f"rows visible to both tenants: {{sorted(rows_a & rows_b)[:3]}}"
+'''
+            else:
+                src = ""
+            if src:
+                out.append((fn, src, meta))
+            header = ep.get("tenant_header")
+            if header:
+                fn2 = f"test_matrix_{name_base}_refuses_spoofed_tenant_header"
+                out.append((fn2, f'''{trace}
+def {fn2}({_fixtures(a, client=client)}):
+    """Tenancy matrix: `{header}` naming a tenant that is not the caller's own is refused."""
+    OWNER = {a.fixture}
+{setup_tpl}    r = {call}, headers={{**{a.fixture}, "{header}": "tenant-not-mine-7f3a"}})
+    assert r.status_code in (400, 403, 404), f"spoofed tenant header accepted: {{r.status_code}} {{r.text[:200]}}"
+''', meta))
+        if ep.get("authenticated") or ep.get("tenant_scoped"):
+            fn3 = f"test_matrix_{name_base}_anonymous_refused"
+            setup_anon = setup_tpl.replace("headers=OWNER", f"headers={priv.fixture}") if priv else setup_tpl
+            out.append((fn3, f'''{trace}
+def {fn3}({_fixtures(priv, client=client) if params and not object_less else client}):
+    """Tenancy matrix: no credentials, no data."""
+{setup_anon}    r = {call})
+    assert r.status_code in (401, 403), f"anonymous request served: {{r.status_code}}"
+''', {**meta, "capability_id": "authentication"}))
+        roles = ep.get("roles") or []
+        if roles and not object_less:
+            for ident in conv.identities:
+                if not ident.role or ident.role in roles:
+                    continue
+                fn4 = f"test_matrix_{name_base}_role_{slug(ident.role)}_refused"
+                setup_r = setup_tpl.replace("headers=OWNER", f"headers={priv.fixture}") if priv else setup_tpl
+                out.append((fn4, f'''{trace}
+def {fn4}({_fixtures(priv, ident, client=client)}):
+    """Authorization matrix: allowed roles {', '.join(roles)}; role {ident.role} must get 403."""
+{setup_r}    r = {call}, headers={ident.fixture})
+    assert r.status_code == 403, f"role {ident.role} was not refused: {{r.status_code}} {{r.text[:200]}}"
+''', {**meta, "capability_id": "authorization"}))
+    return out

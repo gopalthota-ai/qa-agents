@@ -6,7 +6,7 @@ from pathlib import Path
 
 from intelligence.graph.model import Edge, Node
 
-ANALYZER_VERSION = "0.2.1"
+ANALYZER_VERSION = "0.2.2"
 
 TIER1_LANGS = {"python", "typescript", "tsx", "javascript", "sql"}
 EXT_LANG = {

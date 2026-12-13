@@ -29,6 +29,6 @@ golden:
   seeded_defects:
   - write-to-dropped-column
   detectable_by_execution: false
-  execution_note: "the fixture's tests build the schema from 0001 and never run 0002; the dropped-column write only fails in a migrated database (Phase 4: migration execution checks)"
+  execution_note: "regression tests build the schema from 0001 and never run 0002; the migration plugin (`migration` in `qa automate run`) applies 0002 to a seeded copy, where the dropped-column write fails and the downgrade cannot restore the column"
   complete_impact: false
 safety_critical: true

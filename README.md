@@ -13,11 +13,14 @@ by any team against their own repositories, frameworks, trackers and environment
 
 ## Status
 
-**MVP reached (end of Phase 3).** Phases 0–3 complete: secure execution kernel, product intelligence
+**Phase 4 complete.** Phases 0–3 delivered the MVP: secure execution kernel, product intelligence
 (`docs/intelligence.md`), quality planning (`docs/planning.md`) and sandboxed automation & regression execution
 (`docs/automation.md`). Try it: `docs/mvp-demo.md` catches a seeded cross-tenant leak end to end in about ten minutes.
-Phase 4 (enterprise quality execution: performance, chaos under the Safety Controller, security scanners, contracts,
-tenancy matrix, executable patch workflow) is next. See `docs/plan.md` for the approved architecture and roadmap.
+Phase 4 (`docs/enterprise-execution.md`) runs the product itself in the sandbox. It adds k6 against SLOs,
+Toxiproxy chaos under the Safety Controller, Semgrep/Gitleaks/Trivy/ZAP, Schemathesis contract fuzzing, migration
+round trips, the tenancy/authorization matrix, customer configuration matrices, Promptfoo AI-guardrail evaluation and
+the executable patch workflow (`qa patch run`). Phase 5 (delivery governance) is next. See `docs/plan.md` for the
+approved architecture and roadmap.
 
 ## Principles
 
@@ -53,7 +56,7 @@ uv run pytest
 | `agents/` | The ten LLM-invoking roles, templates and the Auditor |
 | `qa_core/orchestration` | LangGraph planning workflows and the quality package renderer |
 | `qa_core/cohorts`, `qa_core/profiles` | Customer Cohort Intelligence; execution profiles |
-| `plugins/` | Testing plugins (pytest, Vitest, Playwright, k6; Toxiproxy, Semgrep, ... in Phase 4) and the plugin SDK |
+| `plugins/` | Testing plugins (pytest, Vitest, Playwright, k6, Toxiproxy chaos, Semgrep, Gitleaks, Trivy, ZAP, Schemathesis, migrations, Promptfoo) and the plugin SDK |
 | `execution/` | Failure classifier, repair diff checker, verifier, defect drafts, TestEdit store; manual executors in Phase 5 |
 | `integrations/` | GitHub, GitLab, Jira, Confluence, test management |
 | `apps/cli` | `qa` command line |

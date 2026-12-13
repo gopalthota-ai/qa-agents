@@ -237,4 +237,4 @@ def test_dev_scenarios_meet_alpha_thresholds():
             results.append(r)
     agg = aggregate(results, "quick", "alpha")
     assert agg["passed"], agg["thresholds"]
-    assert agg["scenarios"] == 30 and agg["unsupported_not_applicable"] == 0
+    assert agg["scenarios"] >= 30 and agg["unsupported_not_applicable"] == 0

@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,12 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
+from plugins._sdk.sut import build_service, detect_service, from_config
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
 from qa_core.schemas import (
+    Approval,
     Budget,
     BundleRecord,
     ExecutionReport,
@@ -32,13 +35,18 @@ from qa_core.schemas import (
     JobStatus,
     QualityPackage,
     RepairAttempt,
+    SafetyClass,
     StepStatus,
     TestEdit,
     TestEditKind,
 )
+from qa_core.schemas.common import now
 from qa_core.security.redact import redact
 
-DEFAULT_PLUGINS = ["pytest", "vitest", "playwright", "k6"]
+DEFAULT_PLUGINS = ["pytest", "vitest", "playwright", "k6", "chaos", "semgrep", "gitleaks", "trivy", "migration", "schemathesis", "zap", "promptfoo"]
+OPT_IN = {"playwright", "k6", "chaos", "schemathesis", "zap", "promptfoo"}          # heavy images or disruptive: generated and validated always, executed only when enabled
+SUT_PLUGINS = {"k6", "chaos", "schemathesis", "zap", "promptfoo"}                   # need the product itself running as a sandbox service
+PLAN_PLUGINS = {"k6", "chaos", "semgrep", "gitleaks", "trivy", "migration", "schemathesis", "zap", "promptfoo"}   # receive the full plan in build_job
 
 
 @dataclass
@@ -51,9 +59,15 @@ class AutomationOptions:
     repair: bool = True
     max_repairs: int = 2
     execute: bool = True              # False -> generate/validate/dry-run only
-    playwright_execute: bool = False  # large image; opt in
+    playwright_execute: bool = False  # large image; opt in (same as enable=["playwright"])
     k6_execute: bool = False
     full_suite: bool = False          # run every existing test instead of the regression selection (calibration / benchmarks)
+    enable: list[str] = field(default_factory=list)   # opt-in executions: playwright | k6 | chaos | all
+    approve_disruptive_by: str | None = None          # approver for disruptive (chaos) jobs in this run; creates an approval with a TTL
+    approval_ttl_min: int = 30
+
+    def enabled(self, pid: str) -> bool:
+        return "all" in self.enable or pid in self.enable or (pid == "playwright" and self.playwright_execute) or (pid == "k6" and self.k6_execute)
 
 
 # -- plan construction from the graph ---------------------------------------------------------------
@@ -92,6 +106,26 @@ def _table_access(store, snap: Snapshot, endpoint_id: str, out_adj: dict[str, li
     return reads, writes
 
 
+def _deps_reached(store, snap: Snapshot, endpoint_id: str, out_adj: dict[str, list[Any]], depth: int = 5) -> list[str]:
+    """External dependencies a request to this endpoint can reach through CALLS edges (names of dependency nodes)."""
+    frontier = [e.dst for e in out_adj.get(endpoint_id, []) if e.type == EdgeType.ROUTES_TO]
+    seen: set[str] = set()
+    deps: list[str] = []
+    for _ in range(depth + 1):
+        nxt: list[str] = []
+        for sid in frontier:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            for e in out_adj.get(sid, []):
+                if e.type == EdgeType.CALLS and e.dst.startswith("dependency:") and e.dst[11:] not in deps:
+                    deps.append(e.dst[11:])
+                elif e.type == EdgeType.CALLS and e.dst.startswith("symbol:"):
+                    nxt.append(e.dst)
+        frontier = nxt
+    return deps
+
+
 TENANT_HEADER_RE = re.compile(r"tenant|org(anization)?_id|account_id|workspace_id", re.IGNORECASE)
 
 
@@ -105,10 +139,32 @@ def tenant_header(store, snap: Snapshot) -> str | None:
     return None
 
 
+def tenant_header_readers(store, snap: Snapshot) -> set[str]:
+    return {n.id for n in store.nodes(snap.id, type=NodeType.SYMBOL) if any(TENANT_HEADER_RE.search(h) for h in n.attrs.get("header_params") or [])}
+
+
+def _reaches(store, endpoint_id: str, out_adj: dict[str, list[Any]], targets: set[str], depth: int = 3) -> bool:
+    """Does a request to this endpoint run through one of `targets` (handler, dependencies it declares, callees up to `depth`)?"""
+    frontier = [e.dst for e in out_adj.get(endpoint_id, []) if e.type == EdgeType.ROUTES_TO]
+    seen: set[str] = set()
+    for _ in range(depth + 1):
+        nxt: list[str] = []
+        for sid in frontier:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            if sid in targets:
+                return True
+            nxt += [e.dst for e in out_adj.get(sid, []) if e.type == EdgeType.CALLS and e.dst.startswith("symbol:")]
+        frontier = nxt
+    return False
+
+
 def endpoint_dicts(store, snap: Snapshot, ids: list[str]) -> list[dict[str, Any]]:
     out = []
     out_adj, _ = store.adjacency(snap.id, types={EdgeType.ROUTES_TO, EdgeType.CALLS, EdgeType.READS, EdgeType.WRITES})
     t_header = tenant_header(store, snap)
+    readers = tenant_header_readers(store, snap)
     for eid in ids:
         n = store.node(snap.id, eid)
         if n is None or n.type != NodeType.ENDPOINT:
@@ -116,6 +172,7 @@ def endpoint_dicts(store, snap: Snapshot, ids: list[str]) -> list[dict[str, Any]
         body = next(iter(n.attrs.get("body_params", {}).values()), None)
         rm = _model_dict(store, snap, n.attrs.get("response_model"))
         reads, writes = _table_access(store, snap, n.id, out_adj)
+        deps_reached = _deps_reached(store, snap, n.id, out_adj)
         depths = {**reads, **{t: min(d, reads.get(t, d)) for t, d in writes.items()}}
         nearest = min(depths.values(), default=None)
         out.append({"id": n.id, "method": n.attrs["method"], "path": n.attrs["path"], "authenticated": bool(n.attrs.get("authenticated")),
@@ -123,7 +180,7 @@ def endpoint_dicts(store, snap: Snapshot, ids: list[str]) -> list[dict[str, Any]
                     "body_model": _model_dict(store, snap, body), "response_fields": (rm or {}).get("fields", []), "handler": n.attrs.get("handler"),
                     "tables_read": sorted(reads, key=lambda t: (reads[t], t)), "tables_written": sorted(writes, key=lambda t: (writes[t], t)),
                     "primary_tables": sorted(t for t, d in depths.items() if d == nearest),
-                    "tenant_header": t_header if n.attrs.get("tenant_scoped") else None})
+                    "tenant_header": t_header if n.attrs.get("tenant_scoped") and _reaches(store, n.id, out_adj, readers) else None, "dependencies": deps_reached})
     return out
 
 
@@ -151,7 +208,20 @@ def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, re
                            "case_id": case["id"] if case else None, "capability_id": case["capability_id"] if case else "unit"})
     ui_routes = [{"id": n.id, "path": n.attrs.get("route") or n.attrs.get("path") or "/", "name": n.name} for n in store.nodes(snap.id, type=NodeType.COMPONENT)
                  if n.attrs.get("route")]
-    cohorts = [{"id": a.cohort_id, "concurrent_users": None, "risk": a.risk} for a in pkg.cohorts.affected]
+    cohorts = [{"id": a.cohort_id, "concurrent_users": None, "risk": a.risk, "flags": next((c.get("flags") for c in a.representative_configs if c.get("flags")), {})}
+               for a in pkg.cohorts.affected]
+    cfg = svc.product_config(pkg.product_id)
+    prof = svc.profile(pkg.product_id)
+    slos = dict(cfg.get("slos") or (prof.slos if prof else {}) or {})
+    dependencies = list(cfg.get("dependencies") or (prof.dependencies if prof else []) or [])
+    # dependencies the code calls (graph) that nobody declared: proxied through a default stub and marked assumed
+    known = {d.get("name") for d in dependencies} | {d.get("env") for d in dependencies}
+    for n in store.nodes(snap.id, type=NodeType.DEPENDENCY):
+        if n.name in known or (n.attrs.get("env") and n.attrs.get("env") in known):
+            continue
+        dependencies.append({"name": n.name, "kind": n.attrs.get("kind", "http"), "env": n.attrs.get("env"), "port": 9000, "discovered": True, "assumed": True,
+                             "stub": {"json": {}, "mode": "naive_llm"} if n.attrs.get("kind") == "llm" else {"json": {}}, "node_id": n.id})
+    items_of = lambda dom: [it.model_dump() for pl in pkg.domain_plans if pl.domain == dom for it in pl.items]
     # regression selection per plugin
     sel_py, sel_ts = [], []
     for tid in pkg.regression.selected:
@@ -163,7 +233,53 @@ def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, re
             sel_ts.append(path)
     return {"product_id": pkg.product_id, "repo_root": str(repo_root), "endpoints": endpoints, "cases": cases, "ts_symbols": ts_symbols, "ui_routes": ui_routes,
             "cohorts": cohorts, "selection": {"pytest": sel_py, "vitest": sel_ts}, "audit": audit, "head_sha": pkg.changeset.head_sha,
-            "changed_symbols": [s.node_id for s in pkg.changeset.symbols], "known_paths": [e["path"] for e in endpoints]}
+            "changed_symbols": [s.node_id for s in pkg.changeset.symbols], "known_paths": [e["path"] for e in endpoints],
+            "service_config": cfg.get("service"), "slos": slos, "dependencies": dependencies, "security_config": cfg.get("security") or {},
+            "dependency_changes": [d.name for d in pkg.changeset.dependency_changes], "changed_migrations": list(pkg.changeset.migrations),
+            "migrations_config": cfg.get("migrations") or {},
+            "tenancy_matrix": _is(pkg, "tenant_isolation", ("MANDATORY",)) or _is(pkg, "authorization", ("MANDATORY",)),
+            "cohort_configs": cohort_configs(pkg, cfg.get("flags")) if _is(pkg, "configuration_combination", ("MANDATORY", "RECOMMENDED")) or
+            _is(pkg, "feature_interaction", ("MANDATORY", "RECOMMENDED")) else [],
+            "chaos_items": items_of("chaos_resilience"), "perf_items": items_of("performance"), "security_items": items_of("security_privacy")}
+
+
+def cohort_configs(pkg: QualityPackage, flags_cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Representative customer configurations (flag assignments from the pairwise cohort matrix) the suite is re-run under. Needs the
+    product to accept flag overrides from an environment variable: config.flags = {env: VAR, format: json|csv}."""
+    if not flags_cfg or not flags_cfg.get("env"):
+        return []
+    rows = pkg.cohorts.matrix if pkg.cohorts else []
+    seen: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        flags = {k[5:]: v == "on" for k, v in row.items() if k.startswith("flag:")}
+        if not flags:
+            continue
+        label = ",".join(f"{k}:{'on' if v else 'off'}" for k, v in sorted(flags.items()))
+        fmt = str(flags_cfg.get("format", "json"))
+        value = json.dumps(flags) if fmt == "json" else ",".join(f"{k}={'1' if v else '0'}" for k, v in sorted(flags.items()))
+        seen.setdefault(label, {"label": label, "flags": flags, "env": {str(flags_cfg["env"]): value}, "cohorts": [a.cohort_id for a in pkg.cohorts.affected]})
+    return list(seen.values())[:6]
+
+
+def _is(pkg: QualityPackage, capability: str, classes: tuple[str, ...]) -> bool:
+    d = pkg.applicability.get(capability)
+    return bool(d and d.classification.value in classes)
+
+
+def ensure_service(plan: dict[str, Any], repo_root: Path, audit=None) -> str | None:
+    """Build (once per run) the product-under-test image and put its ServiceSpec on the plan; returns a reason when impossible."""
+    if plan.get("service"):
+        return None
+    cfg = plan.get("service_config")
+    sc = from_config(cfg) if cfg else detect_service(repo_root)
+    if sc is None:
+        return "no runnable service detected (`qa product service <id> --detect` or configure `service` in products.yaml)"
+    try:
+        spec = build_service(sc, repo_root, audit=audit)
+    except Exception as e:  # noqa: BLE001
+        return f"product image build failed: {str(e)[:400]}"
+    plan["service"] = {"spec": spec.model_dump(mode="json"), "config": sc.to_dict()}
+    return None
 
 
 def full_selection(store, snap: Snapshot) -> dict[str, list[str]]:
@@ -226,6 +342,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     cap_of_job: dict[str, list[str]] = {}
     cap_of_result: dict[str, list[str]] = {}
     test_meta: dict[str, dict] = {}
+    approvals: dict[str, Approval] = {}
     generated_files = validated_files = 0
     for pid in opts.plugins:
         plugin = get_plugin(pid)
@@ -240,7 +357,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
             if not det.present:
                 rec.skipped_reason = f"{pid} not present in repository; " + rec.skipped_reason
             continue
-        if pid in ("playwright", "k6") and not det.present and not (pid == "playwright" and plan["ui_routes"]):
+        if pid == "playwright" and not det.present and not plan["ui_routes"]:
             # no project of that kind and nothing UI-shaped: keep the generated plan as an artifact, do not execute
             rec.validation_ok = plugin.validate(bundle).ok
             rec.skipped_reason = f"{pid}: no project in repository; bundle kept as planning artifact (execution opt-in)"
@@ -261,27 +378,49 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
             report.notes.append(f"{pid}: validation failed; not executed")
             _propose_edits(edits, pkg, bundle, pid, report, validation_ok=False)
             continue
-        if not opts.execute or not docker or (pid == "playwright" and not opts.playwright_execute) or (pid == "k6" and not opts.k6_execute):
-            rec.skipped_reason = rec.skipped_reason or ("execution disabled" if not opts.execute else ("docker unavailable" if not docker else f"{pid} execution is opt-in"))
+        if not opts.execute or not docker or (pid in OPT_IN and not opts.enabled(pid)):
+            rec.skipped_reason = rec.skipped_reason or ("execution disabled" if not opts.execute else ("docker unavailable" if not docker else f"{pid} execution is opt-in (--enable {pid})"))
             _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True)
             continue
+        if pid in SUT_PLUGINS:
+            log(f"{pid}: building the product image")
+            why = ensure_service(plan, repo_root, audit=kernel.ctx.audit)
+            if why:
+                rec.skipped_reason = why
+                report.notes.append(f"{pid}: {why}")
+                continue
+            plan_p["service"] = plan["service"]
         log(f"{pid}: preparing image")
         prep = plugin.prepare(env, plan_p)
         if not prep.ok:
             rec.skipped_reason = f"prepare failed: {'; '.join(prep.messages)[:300]}"
             report.notes.append(f"{pid}: {rec.skipped_reason}")
             continue
-        results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan, log, harness_only=(pid == "playwright" and not env.base_url))
-        rec.job_id, rec.job_status = job.id, job.status.value
-        man = kernel.ctx.evidence.manifest(job.id)
-        rec.manifest_attested = bool(man and man.attestation)
-        cap_of_job[job.id] = list(job.capability_ids)
-        # classify, repair (bounded), verify
-        results = _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job, ctx, digest_text, opts, report, test_meta, cap_of_job, log)
-        for r in results:
-            meta = _test_id_candidates(bundle.tests, r.test_id)
-            cap_of_result[r.test_id] = [meta["capability_id"]] if meta else ["regression"]
-        all_results += results
+        runs: list[dict[str, Any]] = [{}]
+        if pid == "chaos":
+            runs = [{"experiment": x} for x in json.loads(bundle.files.get("qa_generated/chaos-experiments.json", "[]"))] or [{}]
+        elif pid == "pytest" and plan.get("cohort_configs"):
+            # configuration matrix: the same suite once per representative customer configuration (flags via the product's env variable)
+            runs += [{"extra_env": c["env"], "capability_ids": ["configuration_combination", "feature_interaction"], "_config": c["label"]} for c in plan["cohort_configs"]]
+            report.notes.append(f"configuration matrix: {len(plan['cohort_configs'])} customer configurations: " + "; ".join(c["label"] for c in plan["cohort_configs"]))
+        for extra in runs:
+            config_label = extra.pop("_config", None)
+            results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan_p, log, harness_only=(pid == "playwright" and not env.base_url),
+                                    approvals=approvals, opts=opts, **extra)
+            rec.job_id, rec.job_status = job.id, job.status.value
+            man = kernel.ctx.evidence.manifest(job.id)
+            rec.manifest_attested = bool(man and man.attestation)
+            cap_of_job[job.id] = list(job.capability_ids)
+            # classify, repair (bounded), verify
+            results = _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan_p, results, job, ctx, digest_text, opts, report, test_meta, cap_of_job, log)
+            for r in results:
+                meta = _test_id_candidates(bundle.tests, r.test_id)
+                if config_label:
+                    r.message = f"[config {config_label}] {r.message}".strip()
+                    cap_of_result.setdefault(r.test_id, [meta["capability_id"]] if meta else ["regression"])
+                    continue
+                cap_of_result[r.test_id] = [meta["capability_id"]] if meta else (["regression"] if pid in ("pytest", "vitest", "playwright") else list(job.capability_ids)[:1])
+            all_results += results
         _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True, results=results)
     # verifier verdict onto results for the gate evaluation
     report.results = all_results
@@ -314,11 +453,22 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     return report
 
 
-def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root: Path, plan: dict, log, harness_only: bool = False):
-    kwargs: dict[str, Any] = {"repo_root": repo_root}
+def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root: Path, plan: dict, log, harness_only: bool = False,
+             approvals: dict[str, Approval] | None = None, opts: AutomationOptions | None = None, **extra: Any):
+    kwargs: dict[str, Any] = {"repo_root": repo_root, **extra}
     if plugin.meta.id == "playwright":
         kwargs["harness_only"] = harness_only
+    if plugin.meta.id in PLAN_PLUGINS:
+        kwargs["plan"] = plan
     job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
+    if job.safety_class != SafetyClass.BENIGN and opts is not None and opts.approve_disruptive_by and approvals is not None:
+        # one approval per run and safety class, with a TTL; recorded in the audit log by the environment registry
+        key = f"env:{env.id}:{job.safety_class.value}"
+        if key not in approvals:
+            approvals[key] = Approval(approver=opts.approve_disruptive_by, scope=key, reason=f"automation run for {pkg.run_id}",
+                                      expires_at=now() + timedelta(minutes=opts.approval_ttl_min))
+            kernel.ctx.environments.add_approval(approvals[key])
+        job.approval_id = approvals[key].id
     job.application_build_digest = plan["head_sha"]
     job.repository_commits = {str(repo_root.name): plan["head_sha"] or ""}
     job.test_version_sha = plan["head_sha"]

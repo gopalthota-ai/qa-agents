@@ -1,0 +1,48 @@
+id: s031-tax-timeout-removed
+workflow: change
+fixture: examples/ref-app-py
+description: Tax service call loses its timeout; a slow dependency now stalls checkout and invoicing
+change:
+  kind: pr
+  edits:
+  - path: app/tax.py
+    find: '        r = httpx.get(f"{url}/rate", params={"region": region}, timeout=TIMEOUT_S)'
+    replace: '        r = httpx.get(f"{url}/rate", params={"region": region}, timeout=None)'
+golden:
+  impact_nodes:
+  - symbol:app.billing.issue_invoice
+  - dependency:tax
+  - symbol:app.checkout.checkout
+  - symbol:app.invoices.invoice_order
+  - endpoint:POST /checkout
+  - endpoint:POST /invoices/from-order/{order_id}
+  critical_impact_nodes:
+  - symbol:app.billing.issue_invoice
+  applicability:
+    dependency_failure:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    retry_timeout:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+    chaos_experiment:
+      in:
+      - MANDATORY
+      - RECOMMENDED
+      - CONDITIONAL
+    visual_regression:
+      in:
+      - NOT_APPLICABLE
+      - UNKNOWN
+      - CONDITIONAL
+  mandatory_capabilities:
+  - regression
+  - unit
+  seeded_defects:
+  - unbounded-dependency-timeout
+  detectable_by_execution: false
+  execution_note: "found by the chaos latency experiment on the tax dependency (`qa automate run --enable chaos`), not by regression tests: the fallback still works when the dependency answers"
+  complete_impact: true
+safety_critical: false

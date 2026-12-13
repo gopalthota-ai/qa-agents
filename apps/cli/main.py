@@ -197,6 +197,45 @@ def product_profile(product: str, set: Annotated[list[str] | None, typer.Option(
     console.print_json(prof.model_dump_json())
 
 
+@product_app.command("service")
+def product_service(product: str, detect: bool = False, set_: Annotated[list[str] | None, typer.Option("--set", help="key=value (JSON values allowed), e.g. port=8000 auth='{...}'")] = None,
+                    slo: Annotated[list[str] | None, typer.Option("--slo", help="'default=p95_ms:500,error_rate:0.01' or 'GET /x=p95_ms:200'")] = None) -> None:
+    """How the product runs inside the sandbox (image, port, health, auth for tools) and its SLOs. Configuration first, detection as fallback."""
+    import json as _json
+
+    from intelligence.profile import correct
+    from plugins._sdk.sut import detect_service
+
+    svc = _svc()
+    cfg = svc.product_config(product)
+    if detect:
+        sc = detect_service(svc.repo_root(product))
+        if sc is None:
+            console.print("[yellow]no runnable service detected; set kind/command with --set[/yellow]")
+        else:
+            cfg = svc.set_product_config(product, "service", {**sc.to_dict(), **(cfg.get("service") or {})})
+            console.print(f"detected: {sc.kind} {sc.app or sc.command} port {sc.port} health {sc.health_path}")
+    service = dict(cfg.get("service") or {})
+    for kv in set_ or []:
+        k, _, v = kv.partition("=")
+        try:
+            service[k] = _json.loads(v)
+        except _json.JSONDecodeError:
+            service[k] = v
+        service["assumed"] = False
+    if set_:
+        cfg = svc.set_product_config(product, "service", service)
+    if slo:
+        prof = svc.profile(product)
+        slos = dict(prof.slos if prof else {})
+        for item in slo:
+            key, _, spec = item.partition("=")
+            slos[key.strip()] = {kv.split(":")[0].strip(): float(kv.split(":")[1]) for kv in spec.split(",") if ":" in kv}
+        correct(WORKSPACE, product, "slos", slos, reason="cli")
+        console.print(f"slos: {slos}")
+    console.print(_json.dumps(cfg.get("service") or {"service": None}, indent=1))
+
+
 @product_app.command("coverage")
 def product_coverage(product: str, import_: Annotated[Path, typer.Option("--import")], prefix: str = "") -> None:
     """Import coverage.py JSON (--show-contexts) or lcov to upgrade test mapping from static to measured."""
@@ -375,18 +414,60 @@ def bench_repairs_cmd(folder: Path = Path("benchmarks/dev/repairs"), maturity: s
         raise typer.Exit(1)
 
 
+chaos_app = typer.Typer(help="Chaos & resilience controls")
+app.add_typer(chaos_app, name="chaos")
+
+
+@chaos_app.command("kill")
+def chaos_kill(env: str, clear: bool = False) -> None:
+    """Dead-man switch: abort any running disruptive experiment in the environment (the Safety Controller removes faults and verifies recovery)."""
+    from qa_core.kernel.safety import kill_switch_path
+
+    p = kill_switch_path(WORKSPACE / "kernel", env)
+    if clear:
+        p.unlink(missing_ok=True)
+        console.print(f"kill switch cleared for {env}")
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("kill")
+    console.print(f"[red]kill switch set for {env}[/red]: {p} (clear with --clear before the next experiment)")
+
+
 automate_app = typer.Typer(help="Generate, validate and execute automation in the sandbox from a quality package")
 edits_app = typer.Typer(help="Review and apply proposed test edits")
 plugins_app = typer.Typer(help="Testing plugins")
 app.add_typer(automate_app, name="automate")
 app.add_typer(edits_app, name="edits")
 app.add_typer(plugins_app, name="plugins")
+patch_app = typer.Typer(help="Patch-driven workflow: land a fix on each release branch, then impact and regression per version")
+app.add_typer(patch_app, name="patch")
+
+
+@patch_app.command("run")
+def patch_run(product: str, target: Annotated[list[str], typer.Option("--target", help="release branch or ref the fix must land on (repeat)")],
+              base: str = "origin/main", head: str | None = None, env: str = "local-dev", mode: str = "skeleton", execute: bool = True, keep: bool = False,
+              no_llm: bool = False, title: str = "", plugins: Annotated[list[str] | None, typer.Option("--plugin")] = None, out: Path | None = None) -> None:
+    """For every --target: worktree -> cherry-pick base..head (or 3-way apply the working-tree diff) -> that branch's impact -> regression in the sandbox.
+    A conflict is reported per version (RESOLVE_CONFLICT), never hidden."""
+    from qa_core.orchestration import PatchOptions, run_patch, write_patch_report
+
+    opts = PatchOptions(targets=list(target), base_ref=base, head_ref=head, environment_id=env, mode=mode, execute=execute, keep=keep, title=title,
+                        plugins=plugins or ["pytest", "vitest"])
+    rep = run_patch(_svc(), product, opts, gateway=_gateway(no_llm), progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
+    md, _js = write_patch_report(rep, out or (WORKSPACE / "products" / product / "patches"))
+    for v in rep.versions:
+        console.print(f"  {v.target}: {'applied' if v.applied else 'NOT applied'} · {v.results.get('passed', 0)} passed / {v.results.get('failed', 0)} failed · "
+                      f"release {v.release_decision or '-'} · [bold]{v.recommendation}[/bold]" + (f" · conflicts: {', '.join(v.conflicts)}" if v.conflicts else ""))
+    console.print(f"report: {md}")
 
 
 @automate_app.command("run")
 def automate_run(product: str, package: Annotated[Path, typer.Option("--package", help="quality package JSON (from `qa change analyze --out`)")],
                  env: str = "local-dev", profile: str = "standard", mode: str = "skeleton", no_llm: bool = False, regression: bool = True, repair: bool = True,
                  execute: bool = True, playwright: bool = False, k6: bool = False,
+                 enable: Annotated[list[str] | None, typer.Option("--enable", help="opt-in executions: playwright | k6 | chaos | all")] = None,
+                 approve_disruptive_by: Annotated[str | None, typer.Option("--approve-disruptive-by", help="approver name: grants a TTL approval for disruptive (chaos) jobs in this run")] = None,
+                 approval_ttl_min: int = 30,
                  plugins: Annotated[list[str] | None, typer.Option("--plugin")] = None, out: Path | None = None) -> None:
     """Quality package -> generated tests -> validate -> dry-run -> execute in the kernel -> classify -> verify -> defects -> gates."""
     from qa_core.orchestration import AutomationOptions, load_package, run_automation, write_report
@@ -394,7 +475,8 @@ def automate_run(product: str, package: Annotated[Path, typer.Option("--package"
     svc = _svc()
     pkg = load_package(package)
     opts = AutomationOptions(environment_id=env, profile=profile, mode=mode, include_regression=regression, repair=repair, execute=execute,
-                             playwright_execute=playwright, k6_execute=k6, plugins=plugins or AutomationOptions().plugins)
+                             playwright_execute=playwright, k6_execute=k6, plugins=plugins or AutomationOptions().plugins, enable=list(enable or []),
+                             approve_disruptive_by=approve_disruptive_by, approval_ttl_min=approval_ttl_min)
     rep = run_automation(svc, pkg, opts, gateway=_gateway(no_llm), progress=lambda m: console.print(f"  [dim]{m}[/dim]"))
     md, _js = write_report(rep, out or (WORKSPACE / "products" / product / "executions"))
     m = rep.metrics

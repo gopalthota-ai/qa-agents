@@ -112,6 +112,17 @@ class PytestPlugin:
         if sources:
             files[f"{conv.test_root}/{GENERATED_DIR}/__init__.py"] = ""
             files[f"{conv.test_root}/{GENERATED_DIR}/test_generated.py"] = generator.render_file(sources, conv, needs_pytest)
+        if plan.get("tenancy_matrix"):
+            # the whole product's scoped surface x identity classes, not only the impacted endpoints
+            matrix = [t for t in generator.gen_tenancy_matrix(endpoints, conv) if t[0] not in seen_fn]
+            if matrix:
+                files[f"{conv.test_root}/{GENERATED_DIR}/__init__.py"] = ""
+                files[f"{conv.test_root}/{GENERATED_DIR}/test_tenancy_matrix.py"] = generator.render_file([src for _, src, _ in matrix], conv, False)
+                for fn, _src, meta in matrix:
+                    tests[f"{conv.test_root}/{GENERATED_DIR}/test_tenancy_matrix.py::{fn}"] = meta
+                notes.append(f"tenancy/authorization matrix: {len(matrix)} tests over {len({m['node_ids'][0] for _, _, m in matrix})} scoped endpoints")
+            else:
+                notes.append("tenancy matrix requested but no two-tenant identities or scoped endpoints found")
         return Bundle(files=files, mode=mode, notes=notes, tests=tests, selection=list(plan.get("selection", [])))
 
     def validate(self, bundle: Bundle) -> ValidationResult:
@@ -142,7 +153,8 @@ class PytestPlugin:
 
     # -- execution --------------------------------------------------------------------------------
     def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
-                  selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False) -> ExecutionJob:
+                  selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False,
+                  extra_env: dict[str, str] | None = None, **_: Any) -> ExecutionJob:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
@@ -161,7 +173,7 @@ class PytestPlugin:
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
-                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or ""})
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", **(extra_env or {})})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)

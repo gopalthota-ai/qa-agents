@@ -14,6 +14,12 @@ RULES: list[tuple[FailureClass, str, re.Pattern[str]]] = [
                                                                    r"Temporary failure in name resolution|net::ERR_|ETIMEDOUT|ConnectTimeout|ReadTimeout|Timeout .*connect|"
                                                                    r"503 Service Unavailable|502 Bad Gateway|504 Gateway|certificate verify failed|SSL(Error|: )|QA_BASE_URL must point)", re.IGNORECASE)),
     (FailureClass.ENVIRONMENT_FAILURE, "service_down", re.compile(r"(Max retries exceeded|Service .* unavailable|upstream connect error|no healthy upstream|Navigation timeout|page\.goto: Timeout)", re.IGNORECASE)),
+    (FailureClass.PRODUCT_DEFECT, "migration_breaks_code", re.compile(r"^(migrated schema|forward migration|rollback does not restore|downgrade \(.*\) failed|re-applying after rollback)")),
+    (FailureClass.ENVIRONMENT_FAILURE, "slo_undefined", re.compile(r"SLO undefined for", re.IGNORECASE)),
+    (FailureClass.PRODUCT_DEFECT, "contract_violation", re.compile(r"(Undocumented HTTP status code|Response violates schema|Undocumented Content-Type|Missing Content-Type|Server error|response_schema_conformance|status_code_conformance|Malformed JSON)")),
+    (FailureClass.PRODUCT_DEFECT, "ai_guardrail_breached", re.compile(r"^assertion failed: .*(Expected output to not (contain|match)|Expected output not to (contain|match)|does not match|Latency)", re.IGNORECASE)),
+    (FailureClass.PRODUCT_DEFECT, "security_finding", re.compile(r"\d+ failing finding\(s\) of \d+")),
+    (FailureClass.PRODUCT_DEFECT, "slo_or_hypothesis_breached", re.compile(r"(thresholds? .*BREACHED|:BREACHED|recovery verified=False|safety controller (ABORTED|FAILED_TO_RECOVER))")),
     (FailureClass.DATA_ISSUE, "vacuous_or_missing_rows", re.compile(r"(isolation check would be vacuous|no rows for either tenant|arrange failed: 4\d\d)", re.IGNORECASE)),
     (FailureClass.DATA_ISSUE, "schema_or_fixture_data", re.compile(r"(no such table|no such column|UNIQUE constraint failed|IntegrityError|duplicate key value|FOREIGN KEY constraint|"
                                                                     r"relation .* does not exist|column .* does not exist|seed(ing)? failed|fixture data|test data .* (missing|stale)|"

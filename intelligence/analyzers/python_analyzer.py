@@ -21,6 +21,11 @@ from .sqltext import SENSITIVE, looks_like_sql, mentions_tenant, tables_in
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 FLAG_FUNCS = {"is_enabled", "flag_enabled", "feature_enabled", "is_feature_enabled", "get_flag", "is_active", "enabled"}
 CLIENT_NAMES = {"client", "c", "api", "http", "test_client", "app_client", "async_client", "ac"}
+OUTBOUND_CLIENTS = {"httpx", "requests", "aiohttp", "urllib", "urllib3", "urlopen", "boto3", "redis", "pika", "kafka", "stripe", "openai", "anthropic", "grpc", "pymongo", "psycopg", "psycopg2", "asyncpg"}
+OUTBOUND_CALLS = HTTP_METHODS | {"request", "urlopen", "Client", "AsyncClient", "Session", "ClientSession", "client", "resource", "Redis", "from_url", "BlockingConnection", "KafkaProducer", "KafkaConsumer", "insecure_channel", "secure_channel", "connect", "MongoClient", "create_pool"}
+LLM_ENV_RE = re.compile(r"(LLM|OPENAI|ANTHROPIC|OLLAMA|GEMINI|MISTRAL|COHERE|BEDROCK|VERTEX|AZURE_AI|INFERENCE|CHAT_?MODEL|EMBEDDING)", re.IGNORECASE)
+ENV_URL_RE = re.compile(r"_(SERVICE_)?(URL|URI|HOST|HOSTNAME|ENDPOINT|BASE_URL|ADDR|ADDRESS|DSN)$")
+ENV_READERS = {("os", "environ", "get"), ("os", "getenv"), ("environ", "get"), ("getenv",), ("os", "environ", "__getitem__")}
 TENANT_WORDS = ("tenant_id", "tenant", "org_id", "organization_id", "account_id", "workspace_id")
 BUILTINS = set(dir(builtins))
 STDLIB = set(sys.stdlib_module_names)
@@ -355,6 +360,7 @@ class _Visitor(ast.NodeVisitor):
 
     def _body(self, node: ast.AST, owner: str) -> None:
         self._local_origins = self._origins(node)
+        self._local_env = _env_reads(node)
         # SQL strings -> table reads/writes
         for s in self._strings(node):
             if looks_like_sql(s):
@@ -405,6 +411,16 @@ class _Visitor(ast.NodeVisitor):
         if tail in FLAG_FUNCS and call.args and (flag := _const_str(call.args[0])):
             self._add_node(Node(id=f"flag:{flag}", type=NodeType.FLAG, name=flag))
             self._add_edge(owner, f"flag:{flag}", EdgeType.GUARDED_BY, 0.9)
+        # outbound calls to another system: httpx.get(url), requests.post(...), redis.Redis(...), boto3.client(...)
+        if head in OUTBOUND_CLIENTS and (tail in OUTBOUND_CALLS or tail.lower() in HTTP_METHODS) and head not in self.local_defs:
+            env = next((v for v in getattr(self, "_local_env", []) if ENV_URL_RE.search(v)), None) or next(iter(getattr(self, "_local_env", [])), None)
+            name = re.sub(r"[^a-z0-9]+", "_", (ENV_URL_RE.sub("", env).lower() if env else Path(self.rel).stem.lower())).strip("_") or head
+            kind = "llm" if head in ("openai", "anthropic") or (env and LLM_ENV_RE.search(env)) else "http" if head in ("httpx", "requests", "aiohttp", "urllib", "urllib3", "urlopen", "stripe", "openai", "anthropic") else (
+                "cache" if head == "redis" else "queue" if head in ("pika", "kafka") else "db" if head in ("pymongo", "psycopg", "psycopg2", "asyncpg") else "service")
+            dep = f"dependency:{name}"
+            self._add_node(Node(id=dep, type=NodeType.DEPENDENCY, name=name, attrs={"kind": kind, "client": head, "env": env, "line": call.lineno}))
+            self._add_edge(owner, dep, EdgeType.CALLS, 0.8, external=True)
+            return
         # HTTP calls from tests/clients: client.post("/path")
         if len(parts) >= 2 and tail in HTTP_METHODS and head in CLIENT_NAMES and call.args:
             pat = _path_pattern(call.args[0])
@@ -430,6 +446,15 @@ class _Visitor(ast.NodeVisitor):
             self.fa.refs.append(Ref(src=owner, parts=parts, kind="local_method", line=call.lineno))
             return
         self.fa.refs.append(Ref(src=owner, parts=parts, kind="call", line=call.lineno))
+
+
+def _env_reads(node: ast.AST) -> list[str]:
+    """Environment variables read inside a body: os.environ.get("X"), os.getenv("X"), os.environ["X"]."""
+    out: list[str] = []
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call) and tuple(_dotted(n.func) or ()) in ENV_READERS and n.args and (v := _const_str(n.args[0])) or isinstance(n, ast.Subscript) and tuple(_dotted(n.value) or ()) in {("os", "environ"), ("environ",)} and (v := _const_str(n.slice)):
+            out.append(v)
+    return out
 
 
 def analyze(root: Path, rel: str, source: bytes) -> FileAnalysis:

@@ -95,6 +95,10 @@ def evaluate(policy_set: PolicySet, *, matrix: ApplicabilityMatrix | None, resul
             # a failed or errored result whose evidence cannot be trusted never disappears into a PASS
             state = GateState.BLOCKED
             reasons += [f"{r.test_id}: {r.status} with unusable evidence" for r in unusable_failures]
+        elif any(u.status == StepStatus.ERROR for u in usable):
+            # could not be judged (SLO undefined, harness error): blocked, not failed and never passed
+            state = GateState.BLOCKED
+            reasons += [f"{u.test_id}: ERROR: {u.message[:160]}" for u in usable if u.status == StepStatus.ERROR]
         elif req.require_all_pass and any(u.status != StepStatus.PASS for u in usable):
             state = GateState.FAIL
             reasons += [f"{u.test_id}: {u.status}" for u in usable if u.status != StepStatus.PASS]

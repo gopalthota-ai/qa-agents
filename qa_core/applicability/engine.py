@@ -137,6 +137,10 @@ def derive_facts(store: GraphStore, snap: Snapshot, changeset: ChangeSet, impact
             _add(f.node_types, "Component", n.id); _add(f.node_types, "UIRoute", n.id)
         elif n.type == NodeType.PACKAGE:
             _add(f.node_types, "Package", n.id); _add(f.node_types, "Dependency", n.id)
+        elif n.type == NodeType.DEPENDENCY:
+            _add(f.node_types, "Dependency", n.id); _add(f.node_types, "ExternalService", n.id); _add(f.node_types, "Integration", n.id)
+            if n.attrs.get("kind") == "llm":
+                _add(f.node_types, "LLMCall", n.id); _add(f.node_types, "AIFeature", n.id)
         elif n.type == NodeType.CONFIG:
             _add(f.node_types, "Config", n.id)
             if n.attrs.get("infra"):

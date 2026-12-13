@@ -36,6 +36,27 @@ class IntelligenceService:
         prods[product_id] = {"repo_root": str(repo_root.resolve()), "branch": branch}
         self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
 
+    def unregister(self, product_id: str) -> None:
+        """Forget a product registration (snapshots stay in the store; used for temporary patch worktrees)."""
+        prods = self.products()
+        if prods.pop(product_id, None) is not None:
+            self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
+
+    def product_config(self, product_id: str) -> dict:
+        """Everything a human configured about the product beyond its path: `service` (how to run it in the sandbox), `slos`,
+        `dependencies`, `migrations`. Detection fills gaps and marks them assumed."""
+        return dict(self.products().get(product_id, {}).get("config") or {})
+
+    def set_product_config(self, product_id: str, key: str, value) -> dict:
+        prods = self.products()
+        if product_id not in prods:
+            raise ProductRegistryError(f"unknown product {product_id!r}")
+        cfg = dict(prods[product_id].get("config") or {})
+        cfg[key] = value
+        prods[product_id]["config"] = cfg
+        self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
+        return cfg
+
     def repo_root(self, product_id: str) -> Path:
         prods = self.products()
         if product_id not in prods:

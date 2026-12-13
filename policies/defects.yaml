@@ -17,3 +17,21 @@ severity_by_capability:
   boundary: S3
   unit: S3
   e2e: S2
+  sast: S2
+  secrets_scanning: S1
+  sca: S2
+  load: S2
+  perf_regression: S2
+  chaos_experiment: S2
+  recovery: S1
+  dependency_failure: S2
+  rollback: S2
+  contract: S2
+  fuzz: S2
+  prompt_injection: S1
+  ai_data_leakage: S1
+  guardrails: S2
+  ai_latency: S3
+  context_isolation: S1
+  dast: S2
+  api_security: S2

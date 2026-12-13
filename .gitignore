@@ -11,3 +11,6 @@ dist/
 node_modules/
 .tmp-docker-ws/
 .bench-ws/
+
+# lock files created by running a reference app locally; the sandbox builds from pyproject/requirements
+examples/*/uv.lock

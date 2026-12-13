@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import threading
 from dataclasses import dataclass, field
@@ -13,13 +14,15 @@ from qa_core.schemas import (
     ExecutionJob,
     ExecutionManifest,
     JobStatus,
+    SafetyClass,
     now,
 )
 
 from .audit import AuditLog
 from .environments import EnvironmentRegistry
 from .evidence import EvidenceStore, RunnerIdentity, attest
-from .runner import Runner, RunResult
+from .runner import DockerRunner, Runner, RunResult
+from .safety import ChaosLock, ControllerSpec, kill_switch_path, load_report, spawn
 
 
 @dataclass
@@ -96,11 +99,59 @@ class Coordinator:
                 d.chmod(0o777)
         job.status, job.started_at = JobStatus.RUNNING, now()
         self.ctx.audit.record("kernel", "job.start", job.id, runner=runner_name, workdir=str(workdir))
+        controller = None
+        lock = None
+        if job.safety_class != SafetyClass.BENIGN:
+            # disruptive work never runs without the Safety Controller, one experiment per environment at a time
+            if job.safety is None:
+                job.status, job.status_reason, job.completed_at = JobStatus.REJECTED, "disruptive job without a safety envelope", now()
+                self.ctx.audit.record("kernel", "job.reject", job.id, reason=job.status_reason)
+                shutil.rmtree(workdir, ignore_errors=True)
+                return job
+            lock = ChaosLock(self.ctx.workspace_root, job.environment_id)
+            if not lock.acquire(job.id):
+                job.status, job.status_reason, job.completed_at = JobStatus.REJECTED, f"another disruptive experiment holds {job.environment_id}", now()
+                self.ctx.audit.record("kernel", "job.reject", job.id, reason=job.status_reason)
+                shutil.rmtree(workdir, ignore_errors=True)
+                return job
+        done_file = workdir / ".job-done"
+
+        def start_controller() -> None:
+            nonlocal controller
+            if job.safety is None:
+                return
+            spec = self._controller_spec(job, runner, workdir, done_file)
+            controller = spawn(spec, workdir / ".safety-spec.json")
+            self.ctx.audit.record("safety-controller", "controller.start", job.id, pid=controller.pid, deadline_s=spec.max_duration_s + spec.grace_s)
+
+        def finish_controller() -> None:
+            """Called by the runner after the experiment container exits and before the services are torn down: the controller
+            removes every fault and verifies recovery against the still-running product."""
+            if controller is None or done_file.exists():
+                return
+            done_file.write_text("done")
+            try:
+                controller.wait(timeout=(job.safety.recovery_timeout_s if job.safety else 60) + 30)
+            except Exception:  # noqa: BLE001 - the controller is independent; a hung controller is reported, not awaited forever
+                controller.kill()
+
         try:
             try:
-                res = runner.run(job, workdir, job.quota.egress_hosts, cancel)
+                res = runner.run(job, workdir, job.quota.egress_hosts, cancel, on_ready=start_controller, on_finished=finish_controller)
             except RuntimeError as e:  # runner preflight failures are recorded, never swallowed
                 res = RunResult(exit_code=-1, stdout=b"", stderr=str(e).encode(), labels={"runner_error": "preflight"})
+            if controller is not None:
+                finish_controller()
+                rep = load_report(workdir / "safety-report.json")
+                if rep is None:
+                    res.labels["safety_controller"] = "no report"
+                    res.exit_code = res.exit_code or 1
+                else:
+                    res.labels["safety_controller"] = rep.status
+                    if rep.status != "COMPLETED":
+                        res.exit_code = 1
+                        res.stderr += f"\nsafety controller: {rep.status}: {rep.reason}".encode()
+                self.ctx.audit.record("safety-controller", "controller.finish", job.id, status=rep.status if rep else "missing", reason=rep.reason if rep else "")
             if res.cancelled:
                 job.status, job.status_reason = JobStatus.CANCELLED, "cancelled"
             elif res.timed_out:
@@ -131,6 +182,8 @@ class Coordinator:
             try:
                 runner.cleanup(job)
             finally:
+                if lock is not None:
+                    lock.release()
                 shutil.rmtree(workdir, ignore_errors=True)
         manifest = ExecutionManifest(
             run_id=job.id, job_id=job.id, workspace_id=job.workspace_id, product_id=job.product_id,
@@ -146,6 +199,30 @@ class Coordinator:
         self.ctx.audit.record("kernel", "job.complete", job.id, status=job.status, reason=job.status_reason,
                               evidence=len(hashes), attested=bool(manifest.attestation))
         return job
+
+    def _controller_spec(self, job: ExecutionJob, runner: Runner, workdir: Path, done_file: Path) -> ControllerSpec:
+        """Shell commands the controller runs: all `docker` invocations on the job's private network when the Docker runner is used."""
+        sf = job.safety
+        assert sf is not None
+        health_cmd: list[str] = ["true"]
+        recover: list[list[str]] = []
+        kill_cmd: list[str] = []
+        if isinstance(runner, DockerRunner):
+            net = runner._network_name(job)
+            svc = next((s for s in job.services if s.name == sf.health_service), None)
+            if svc is not None:
+                url = f"http://{svc.name}:{svc.port}{sf.health_path}"
+                health_cmd = ["docker", "run", "--rm", "--network", net, "alpine:3.20", "wget", "-q", "-T", "4", "-O", "/dev/null", url]
+            if sf.proxy_service:
+                proxy = next((s for s in job.services if s.name == sf.proxy_service), None)
+                if proxy is not None:
+                    recover.append(["docker", "run", "--rm", "--network", net, "alpine:3.20", "wget", "-q", "-T", "4", "-O", "/dev/null",
+                                    "--post-data=", f"http://{proxy.name}:8474/reset"])
+            kill_cmd = ["docker", "kill", runner._container_name(job)]
+        return ControllerSpec(job_id=job.id, env_id=job.environment_id, report_path=str(workdir / "safety-report.json"), max_duration_s=sf.max_duration_s,
+                              grace_s=sf.grace_s, health_cmd=health_cmd, health_interval_s=sf.health_interval_s, max_consecutive_unhealthy=sf.max_consecutive_unhealthy,
+                              recover_cmds=recover, kill_cmd=kill_cmd, recovery_probes=sf.recovery_probes, recovery_timeout_s=sf.recovery_timeout_s,
+                              done_file=str(done_file), kill_switch=str(kill_switch_path(self.ctx.workspace_root, job.environment_id)), parent_pid=os.getpid())
 
     def _env_snapshot_hash(self, env_id: str) -> str:
         env = self.ctx.environments.get(env_id)

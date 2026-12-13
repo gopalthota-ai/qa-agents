@@ -8,7 +8,7 @@ _WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|ALTER\s+TABLE|DROP
 _CREATE = re.compile(r"\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_\.]*)\s*\((.*?)\);", re.IGNORECASE | re.DOTALL)
 _SQL_HINT = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE)\b", re.IGNORECASE)
 SENSITIVE = re.compile(r"(password|passwd|secret|token|ssn|social_security|card|cvv|iban|email|phone|dob|birth)", re.IGNORECASE)
-_SKIP = {"select", "where", "values", "set", "and", "or", "on"}
+_SKIP = {"sqlite_master", "sqlite_sequence", "information_schema", "pg_catalog", "dual", "select", "where", "values", "set", "and", "or", "on"}
 
 
 def looks_like_sql(s: str) -> bool:

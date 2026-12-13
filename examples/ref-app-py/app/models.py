@@ -38,3 +38,12 @@ class Page(BaseModel):
     page: int
     size: int
     total: int
+
+
+class AssistRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class AssistOut(BaseModel):
+    summary: str
+    model_used: bool
