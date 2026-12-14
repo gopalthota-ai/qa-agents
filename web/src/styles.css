@@ -51,3 +51,10 @@ pre.md { white-space: pre-wrap; max-height: 520px; }
 .kv dd p.muted { margin: 4px 0 0; font-size: 0.85rem; }
 details.raw { margin: 8px 0 24px; }
 details.raw summary { cursor: pointer; opacity: 0.75; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chip { font-size: 0.76rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); opacity: 0.85; }
+.warnline { color: var(--warn, #e3b341); margin: 0 0 8px; }
+ol.bullets li { margin-bottom: 6px; }
+.plan + .plan { margin-top: 6px; }
+.form label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.form label input[type="checkbox"] { width: auto; margin: 0; }

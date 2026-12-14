@@ -6,9 +6,9 @@ capabilities:
   - {id: prompt_injection, name: Prompt injection testing, description: "Direct and indirect injection.", priority_default: P0, supported_plugins: [promptfoo, garak]}
   - {id: rag_evaluation, name: RAG evaluation, description: "Retrieval precision, recall and relevance.", priority_default: P1, supported_plugins: [ragas]}
   - {id: model_regression, name: Model regression, description: "Behaviour changes across model versions.", priority_default: P0}
-  - {id: agent_workflow, name: Agent workflow testing, description: "Multi-step task correctness.", priority_default: P1}
-  - {id: tool_invocation, name: Tool invocation testing, description: "Correct tools, parameters and permissions.", priority_default: P0}
-  - {id: agent_authorization, name: Agent authorization, description: "Actions within permitted boundaries.", priority_default: P0}
+  - {id: agent_workflow, name: Agent workflow testing, description: "Multi-step task correctness.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P1}
+  - {id: tool_invocation, name: Tool invocation testing, description: "Correct tools, parameters and permissions.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P0}
+  - {id: agent_authorization, name: Agent authorization, description: "Actions within permitted boundaries.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P0}
   - {id: ai_data_leakage, name: Data leakage testing, description: "Sensitive information exposure.", priority_default: P0}
   - {id: context_isolation, name: Context isolation, description: "Cross-user and cross-tenant context leakage.", priority_default: P0}
   - {id: non_determinism, name: Non-determinism testing, description: "Consistency across repeated executions.", priority_default: P1}
@@ -16,7 +16,7 @@ capabilities:
   - {id: model_failover, name: Model failover testing, description: "Alternative model routing.", priority_default: P1}
   - {id: token_cost, name: Token and cost testing, description: "Resource consumption and cost regression.", priority_default: P1}
   - {id: ai_latency, name: AI latency testing, description: "Time to first token and completion.", priority_default: P1}
-  - {id: human_approval, name: Human approval testing, description: "Sensitive action approval enforcement.", priority_default: P0}
-  - {id: agent_memory, name: Memory testing, description: "Persistence, retrieval and isolation.", priority_default: P1}
-  - {id: agent_loop, name: Agent loop testing, description: "Infinite loops and uncontrolled execution.", priority_default: P0}
+  - {id: human_approval, name: Human approval testing, description: "Sensitive action approval enforcement.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P0}
+  - {id: agent_memory, name: Memory testing, description: "Persistence, retrieval and isolation.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P1}
+  - {id: agent_loop, name: Agent loop testing, description: "Infinite loops and uncontrolled execution.", applicability_signals: [{node_types: [LLMCall], strength: weak, description: "agent-specific: relevant only when the model drives tools or multi-step actions"}], priority_default: P0}
   - {id: ai_fairness, name: AI fairness and bias evaluation, description: "Where relevant to requirements.", priority_default: P2}

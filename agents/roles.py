@@ -263,3 +263,39 @@ def automation_engineer(ctx: AgentContext, digest_text: str, case: dict, skeleto
         ctx.budget.skipped.append(f"automation engineer: dropped file citing unknown paths {bad[:3]}")
         return None
     return out
+
+
+class FocusOut(BaseModel):
+    title: str
+    why: str
+    capability_ids: list[str] = Field(default_factory=list)
+    cited_nodes: list[str] = Field(default_factory=list)
+
+
+class ProductStrategyOut(BaseModel):
+    summary: str
+    focus: list[FocusOut] = Field(default_factory=list)
+
+
+def product_strategy(ctx: AgentContext, facts_text: str, decisions_text: str, allowed_caps: list[str], draft_text: str = "") -> ProductStrategyOut | None:
+    """Quality Architect, product scope: turn the product-wide applicability decisions into a short strategy a team can act on."""
+    if not ctx.allows("T3", "Quality Architect (product strategy)"):
+        return None
+    system = ("Role: Quality Architect. Write a testing strategy for the whole PRODUCT described in FACTS. "
+              "summary: 3-5 plain sentences for a team lead: what the product is, where its biggest testing gaps are, and what to do first. "
+              "focus: start from DRAFT PRIORITIES. Keep every draft title, in the same order, and rewrite each why with concrete facts "
+              "(numbers, services, packages from FACTS). You may append at most 2 extra priorities after them. "
+              f"capability_ids must come from: {', '.join(allowed_caps)}. "
+              "Say 'required by the rules' (never 'by policy'). Never claim tests exist beyond FACTS.tests_by_framework; "
+              "never invent features, numbers or tests that FACTS do not show.")
+    out = ctx.structured(Role.REASONING, ProductStrategyOut, system,
+                         [(f"FACTS:\n{facts_text}\nDRAFT PRIORITIES:\n{draft_text}\nDECISIONS:\n{decisions_text}", False)], what="product_strategy")
+    if not out:
+        return None
+    allowed = set(allowed_caps)
+    for f in out.focus:
+        f.capability_ids = [c for c in f.capability_ids if c in allowed]
+        f.cited_nodes = ctx.ground(f.cited_nodes)
+    out.summary = ctx.ground_text(out.summary) or out.summary
+    out.focus = [f for f in out.focus if f.capability_ids][:8]
+    return out

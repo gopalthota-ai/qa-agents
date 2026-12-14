@@ -45,6 +45,7 @@ function Overview({ pid }: { pid: string }) {
           </dl>
         </Card>
       )}
+      <Strategy pid={pid} />
       <ErrorLine error={a.error} />
       {as && (
         <>
@@ -74,6 +75,66 @@ function Overview({ pid }: { pid: string }) {
           <details className="raw"><summary>Full assessment report (Markdown)</summary><pre className="md">{a.data.markdown}</pre></details>
         </>
       )}
+    </>
+  );
+}
+
+const BANDS: [string, string][] = [["must", "Must have"], ["should", "Should have"], ["when_relevant", "When relevant"], ["unknown", "Can't tell yet"], ["not_needed", "Not needed"]];
+
+function Strategy({ pid }: { pid: string }) {
+  const s = useApi<any>(`/products/${pid}/strategy`);
+  const [band, setBand] = useState("must");
+  const [useLlm, setUseLlm] = useState(true);
+  const st = s.data?.strategy;
+  const names: Record<string, string> = Object.fromEntries((st?.areas || []).map((a: any) => [a.capability_id, a.name]));
+  const counts: Record<string, number> = {};
+  for (const a of st?.areas || []) counts[a.priority] = (counts[a.priority] || 0) + 1;
+  const generate = (
+    <div className="form">
+      <label title="Use the configured AI models when reachable; otherwise rules only">
+        <input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> Use AI models
+      </label>
+      <JobRunner label={st ? "Regenerate" : "Generate test strategy"} start={() => post(`/products/${pid}/strategy`, { use_llm: useLlm })} onDone={s.reload} />
+    </div>
+  );
+  if (!st) {
+    return (
+      <Card title="Test strategy">
+        <p>Which kinds of testing this product needs, in priority order, and why. It takes a few seconds without AI models, about a minute with them.</p>
+        {generate}
+      </Card>
+    );
+  }
+  return (
+    <>
+      <Card title="Test strategy" actions={generate}>
+        {!s.data.current && <p className="warnline">The code has changed since this strategy was made. Regenerate to update it.</p>}
+        <p className="lead">{st.summary}</p>
+        <h3>Where to start</h3>
+        <ol className="bullets">
+          {st.focus.map((f: any, i: number) => (
+            <li key={i}>
+              <strong>{f.title}</strong>: {f.why}
+              <div className="chips">{f.capability_ids.map((c: string) => <span key={c} className="chip">{names[c] || c}</span>)}</div>
+            </li>
+          ))}
+        </ol>
+        <p className="muted">Code <code>{String(st.sha).slice(0, 10)}</code> · {st.generated_by === "rules+llm" ? "priorities written by the AI model from the rules' decisions" : "rules only"} · {short(st.generated_at, 16).replace("T", " ")}</p>
+      </Card>
+      <Card
+        title="Every kind of testing, decided"
+        actions={
+          <select value={band} onChange={(e) => setBand(e.target.value)}>
+            {BANDS.map(([k, label]) => <option key={k} value={k}>{label} ({counts[k] || 0})</option>)}
+          </select>
+        }
+      >
+        <Table
+          cols={["Kind of testing", "Area", "Why"]}
+          rows={(st.areas || []).filter((a: any) => a.priority === band).map((a: any) => [a.name, a.domain.split("_").slice(1).join(" "), a.why])}
+          empty="None in this group."
+        />
+      </Card>
     </>
   );
 }
