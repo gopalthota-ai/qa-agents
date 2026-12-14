@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a qa-agents release: wheel + sdist, web UI, container image, SBOM, license review, checksums, and (when a key is configured)
 # signatures. Signing keys are the maintainer's: nothing is signed with a key this script creates.
-#   QA_RELEASE_VERSION=0.6.2 scripts/release.sh
+#   QA_RELEASE_VERSION=0.6.3 scripts/release.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${QA_RELEASE_VERSION:-$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')}"
