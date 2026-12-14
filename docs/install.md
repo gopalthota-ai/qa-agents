@@ -23,7 +23,7 @@ The web UI files are not in the Python package: `qa serve` from a source checkou
 
 ```bash
 git clone https://github.com/gopalthota-ai/qa-agents && cd qa-agents
-uv sync --extra dev --extra server                        # ~1 min
+uv sync --extra dev --extra server --extra mcp           # ~1 min
 uv run qa doctor                                          # checks Docker sharing, models, environments
 (cd web && npm install && npm run build)                  # ~1 min, optional (web UI)
 ollama pull qwen3-coder:30b                               # optional; planning works without models (deterministic profile)

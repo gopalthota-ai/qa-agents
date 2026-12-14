@@ -38,7 +38,7 @@ Install: `docs/install.md`. Hosting: `deployment/README.md`. Open maintainer dec
 ```bash
 brew install uv ollama && brew services start ollama
 ollama pull qwen3-coder:30b
-uv sync --extra dev
+uv sync --extra dev --extra server --extra mcp
 uv run qa doctor
 uv run pytest
 ```

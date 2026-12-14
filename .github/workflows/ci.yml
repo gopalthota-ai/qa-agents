@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - name: Install
-        run: uv sync --locked --extra dev --extra server
+        run: uv sync --locked --extra dev --extra server --extra mcp
       - name: Lint
         run: uv run ruff check .
       - name: Tests
@@ -100,7 +100,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install
         run: |
-          uv sync --locked --extra dev --extra server
+          uv sync --locked --extra dev --extra server --extra mcp
           (cd web && npm ci --no-audit --no-fund && npm run build)
       - name: Docker-backed tests
         run: uv run pytest -q tests/*docker*.py tests/test_plugin_certification.py
