@@ -5,7 +5,8 @@
 - Every artifact schema lives in `qa_core/schemas` and is versioned.
 - New quality capabilities are YAML entries in `registry/`, not new agents.
 - New tools are plugins implementing `plugins/_sdk/protocol.py`.
-- `uv run pytest` and `uv run ruff check .` must pass.
+- `uv run pytest` and `uv run ruff check .` must pass. Pull requests run the same checks in CI (`.github/workflows/ci.yml`),
+  plus the deterministic benchmarks and the web UI build. To reproduce CI locally without Docker: `QA_DOCKER=off uv run pytest -q`.
 
 ## License and sign-off
 

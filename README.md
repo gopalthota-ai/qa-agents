@@ -1,5 +1,7 @@
 # qa-agents
 
+[![CI](https://github.com/gopalthota-ai/qa-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/gopalthota-ai/qa-agents/actions/workflows/ci.yml)
+
 **Local-first, model-agnostic AI Quality Engineering platform.**
 
 For any software change, qa-agents answers: *what could break, which customers are affected, what must be
@@ -36,7 +38,7 @@ Install: `docs/install.md`. Hosting: `deployment/README.md`. Open maintainer dec
 ```bash
 brew install uv ollama && brew services start ollama
 ollama pull qwen3-coder:30b
-uv sync --extra dev
+uv sync --extra dev --extra server --extra mcp
 uv run qa doctor
 uv run pytest
 ```
