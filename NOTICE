@@ -1,0 +1,9 @@
+qa-agents
+Copyright 2026 Gopal T
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+External testing tools (for example k6, OWASP ZAP, Trivy, Gitleaks, Semgrep,
+Toxiproxy, Playwright, Schemathesis and Promptfoo) are not part of this
+distribution. They are pulled as separate container images at run time and
+remain under their own licenses.

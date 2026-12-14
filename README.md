@@ -68,4 +68,5 @@ uv run pytest
 
 ## License
 
-To be decided (Apache 2.0 proposed).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions are accepted under the
+Developer Certificate of Origin; see [CONTRIBUTING.md](CONTRIBUTING.md).
