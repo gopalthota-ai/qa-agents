@@ -896,7 +896,11 @@ def serve(host: str = "127.0.0.1", port: int = 8080, root: Path = Path(".qa-serv
     """Run the API + web UI (http://host:port/agents/qa/). On first start an admin token is created for `workspace` and printed once."""
     import os as _os
 
-    import uvicorn
+    try:
+        import uvicorn
+    except ImportError:
+        console.print("[red]qa serve needs the server extra:[/red] uv tool install 'qa-agents\\[server] @ git+https://github.com/gopalthota-ai/qa-agents'")
+        raise typer.Exit(1) from None
 
     from apps.api.auth import TokenStore
 

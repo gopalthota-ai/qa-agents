@@ -326,7 +326,8 @@ class _Visitor(ast.NodeVisitor):
                 self._add_node(Node(id=eid, type=NodeType.ENDPOINT, name=f"{m} {full}", path=self.rel, lang="python", tier=1,
                                     attrs={"method": m, "path": full, "handler": sid, "authenticated": auth, "response_model": response_model,
                                            "tenant_scoped": tenant_scoped, "pattern": re.sub(r"\{[^}]*\}", "{}", full), "roles": roles,
-                                           "body_params": body_params, "path_params": re.findall(r"\{([^}:]+)", full)}))
+                                           "body_params": body_params, "path_params": re.findall(r"\{([^}:]+)", full),
+                                           "router": f"{self.mod}.{obj}", "own_prefix": self.router_prefix.get(obj, ""), "route_path": path}))
                 self._add_edge(eid, sid, EdgeType.ROUTES_TO)
                 if tenant_scoped:
                     self._add_edge(eid, TENANT_BOUNDARY, EdgeType.SCOPED_BY, 0.8)
@@ -335,7 +336,11 @@ class _Visitor(ast.NodeVisitor):
 
     def _strings(self, node: ast.AST) -> list[str]:
         out = []
+        docstrings = {id(b.value) for b in ast.walk(node) if isinstance(b, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+                      and b.body and isinstance(b.body[0], ast.Expr) and isinstance(b.body[0].value, ast.Constant) for b in [b.body[0]]}
         for n in ast.walk(node):
+            if id(n) in docstrings:
+                continue
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) > 8:
                 out.append(n.value)
             elif isinstance(n, ast.JoinedStr):
@@ -482,4 +487,27 @@ def analyze(root: Path, rel: str, source: bytes) -> FileAnalysis:
             if e.type in (EdgeType.WRITES, EdgeType.READS) and e.src.startswith("symbol:"):
                 fa.edges.append(Edge(src=mid, dst=e.dst, type=EdgeType.MIGRATES, path=rel, confidence=e.confidence))
     fa.exports = dict(v.local_defs)
+    fa.mounts = _mounts(tree, mod, fa.imports)
     return fa
+
+
+def _qualify(parts: list[str], mod: str, imports: dict[str, str]) -> str:
+    if parts[0] in imports:
+        return ".".join([imports[parts[0]], *parts[1:]])
+    return ".".join([mod, *parts])
+
+
+def _mounts(tree: ast.AST, mod: str, imports: dict[str, str]) -> list[list]:
+    """Router mounts: `app.include_router(x.router, prefix="/api/x")` (FastAPI, prefixes compose) and
+    `app.register_blueprint(bp, url_prefix="/x")` (Flask, a given url_prefix replaces the blueprint's own)."""
+    out: list[list] = []
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("include_router", "register_blueprint") and n.args):
+            continue
+        owner, target = _dotted(n.func.value), _dotted(n.args[0])
+        if not owner or not target:
+            continue
+        prefix = next((s for kw in n.keywords if kw.arg in ("prefix", "url_prefix") and (s := _const_str(kw.value)) is not None), None)
+        replace = n.func.attr == "register_blueprint" and prefix is not None
+        out.append([_qualify(owner, mod, imports), _qualify(target, mod, imports), prefix or "", replace])
+    return out

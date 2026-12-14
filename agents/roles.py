@@ -1,6 +1,8 @@
 """LLM-invoking roles. Each returns a small, schema-validated enrichment or None (then templates stand alone)."""
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field
 
 from qa_core.model_gateway import Role
@@ -95,6 +97,32 @@ def change_impact(ctx: AgentContext, digest_text: str, diff_text: str, allowed_c
     return out
 
 
+_FILLER = {"the", "a", "an", "in", "for", "of", "to", "and", "or", "with", "on", "by", "from", "all", "every", "each", "any", "no", "is", "are",
+           "be", "have", "has", "prove", "verify", "ensure", "confirm", "produce", "protect", "check", "validate", "including", "existing"}
+
+
+def _tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9_/{}]+", text.lower())
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words if w not in _FILLER}
+
+
+def merge_items(base: list[str], extra: list[str], limit: int) -> list[str]:
+    """Merge model items into template items, folding near-duplicates (the model often rephrases a template item)
+    into one entry that keeps the more specific wording."""
+    out = list(dict.fromkeys(base))
+    for item in extra:
+        t = _tokens(item)
+        for i, existing in enumerate(out):
+            e = _tokens(existing)
+            if t and e and len(t & e) / min(len(t), len(e)) >= 0.75:
+                if len(item) > len(existing):
+                    out[i] = item
+                break
+        else:
+            out.append(item)
+    return list(dict.fromkeys(out))[:limit]
+
+
 def quality_architect(ctx: AgentContext, digest_text: str, template: Strategy, matrix_summary: str) -> Strategy:
     if not ctx.allows("T3", "Quality Architect"):
         return template
@@ -106,9 +134,9 @@ def quality_architect(ctx: AgentContext, digest_text: str, template: Strategy, m
     if not out:
         return template
     template.summary = ctx.ground_text(out.summary) or template.summary
-    template.objectives = list(dict.fromkeys([*template.objectives, *out.objectives]))[:10]
-    template.risks = list(dict.fromkeys([*template.risks, *out.risks]))[:12]
-    template.exit_criteria = list(dict.fromkeys([*template.exit_criteria, *out.exit_criteria]))[:10]
+    template.objectives = merge_items(template.objectives, out.objectives, 10)
+    template.risks = merge_items(template.risks, out.risks, 12)
+    template.exit_criteria = merge_items(template.exit_criteria, out.exit_criteria, 10)
     for k, v in out.domain_focus.items():
         template.domain_focus.setdefault(k, v[:160])
     template.trace.node_ids = sorted(set(template.trace.node_ids) | set(ctx.ground(out.cited_nodes)))

@@ -1253,7 +1253,7 @@ wheels = [
 
 [[package]]
 name = "qa-agents"
-version = "0.6.0"
+version = "0.6.1"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -1264,14 +1264,12 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "sqlalchemy" },
+    { name = "tree-sitter" },
+    { name = "tree-sitter-language-pack" },
     { name = "typer" },
 ]
 
 [package.optional-dependencies]
-analyzers = [
-    { name = "tree-sitter" },
-    { name = "tree-sitter-language-pack" },
-]
 dev = [
     { name = "coverage" },
     { name = "fastapi" },
@@ -1306,8 +1304,8 @@ requires-dist = [
     { name = "rich", specifier = ">=13.7" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "sqlalchemy", specifier = ">=2.0" },
-    { name = "tree-sitter", marker = "extra == 'analyzers'", specifier = ">=0.23" },
-    { name = "tree-sitter-language-pack", marker = "extra == 'analyzers'", specifier = ">=0.7" },
+    { name = "tree-sitter", specifier = ">=0.23" },
+    { name = "tree-sitter-language-pack", specifier = ">=0.7" },
     { name = "typer", specifier = ">=0.12" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.32" },
 ]

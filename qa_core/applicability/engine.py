@@ -297,6 +297,7 @@ class ApplicabilityEngine:
         dom = cap.domain.value
         needs_kinds = set(self.policy.domain_strength_requires.get(dom, []))
         for i, sig in enumerate(cap.applicability_signals):
+            strong_before = strong_hit
             hit = False
             specific_absent = False
             present_types = []
@@ -314,9 +315,15 @@ class ApplicabilityEngine:
             # an Endpoint-only match on a signal that names more specific types (Contract, Workflow, Job...) is weak
             if present_types == ["Endpoint"] and specific_absent and len(sig.node_types) > 1:
                 strong_hit = strong_hit and cap.id in ("api",)
+            # a signal naming node types AND edge types means "such an edge touching such a node" (SCOPED_BY a TenantBoundary),
+            # not "any edge of that type" (SCOPED_BY the auth boundary is not tenancy)
+            qualifying = {str(r) for v in sig.node_types for r in (f.present(v) or [])}
             for v in sig.edge_types:
                 vocab_all.add(v)
-                if refs := f.edge_types.get(v):
+                refs = f.edge_types.get(v) or []
+                if sig.node_types:
+                    refs = [r for r in refs if set(str(r).split("->", 1)) & qualifying]
+                if refs:
                     hit = True; evidence += refs[:5]
                     if any(r in f.strong for r in refs):
                         strong_hit = True
@@ -328,6 +335,8 @@ class ApplicabilityEngine:
                 vocab_all.add(f"cohort:{v}")
                 if refs := f.cohort_attributes.get(v):
                     hit = True; evidence += refs[:5]; d.affected_cohorts += refs[:5]
+            if sig.strength == "weak":
+                strong_hit = strong_before
             if hit:
                 matched.append(f"signal:{cap.id}:{i}")
         # patch/release workflow pins its own domain

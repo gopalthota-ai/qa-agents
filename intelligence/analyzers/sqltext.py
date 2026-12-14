@@ -11,9 +11,17 @@ SENSITIVE = re.compile(r"(password|passwd|secret|token|ssn|social_security|card|
 _SKIP = {"sqlite_master", "sqlite_sequence", "information_schema", "pg_catalog", "dual", "select", "where", "values", "set", "and", "or", "on"}
 
 
+# statement shapes, not keywords: prose such as "create monitors from its keywords" or "update a member's role" is not SQL
+_SQL_SHAPE = re.compile(
+    r"\bselect\b[\s\S]{1,400}?\bfrom\s+[A-Za-z_\"`\[]|\binsert\s+(?:or\s+\w+\s+)?into\s+[A-Za-z_\"`\[]|"
+    r"\bupdate\s+[A-Za-z_\"`\[][\w.\"`\]]*\s+set\b|\bdelete\s+from\s+[A-Za-z_\"`\[]|"
+    r"\b(?:create|alter|drop)\s+(?:temporary\s+)?table\b|\btruncate\s+(?:table\s+)?[A-Za-z_\"`\[]", re.IGNORECASE)
+_PROSE = {"the", "a", "an", "its", "it", "this", "that", "these", "those", "their", "your", "our", "his", "her", "my", "each", "all",
+          "any", "some", "every", "which", "what", "there", "here", "them", "him", "me", "us", "you", "one", "both"}
+
+
 def looks_like_sql(s: str) -> bool:
-    return bool(_SQL_HINT.search(s)) and (" FROM " in s.upper() or " INTO " in s.upper() or "UPDATE " in s.upper()
-                                           or "TABLE " in s.upper() or "DELETE " in s.upper())
+    return bool(_SQL_HINT.search(s)) and _SQL_SHAPE.search(s) is not None
 
 
 def _clean(name: str) -> str:
@@ -21,8 +29,8 @@ def _clean(name: str) -> str:
 
 
 def tables_in(sql: str) -> tuple[set[str], set[str]]:
-    reads = {_clean(m) for m in _READ.findall(sql)} - _SKIP
-    writes = {_clean(m) for m in _WRITE.findall(sql)} - _SKIP
+    reads = {_clean(m) for m in _READ.findall(sql)} - _SKIP - _PROSE
+    writes = {_clean(m) for m in _WRITE.findall(sql)} - _SKIP - _PROSE
     return reads, writes
 
 

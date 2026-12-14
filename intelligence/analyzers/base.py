@@ -6,7 +6,7 @@ from pathlib import Path
 
 from intelligence.graph.model import Edge, Node
 
-ANALYZER_VERSION = "0.2.4"
+ANALYZER_VERSION = "0.2.5"
 
 TIER1_LANGS = {"python", "typescript", "tsx", "javascript", "sql"}
 EXT_LANG = {
@@ -56,6 +56,7 @@ class FileAnalysis:
     parse_errors: list[str] = field(default_factory=list)
     dynamic: list[str] = field(default_factory=list)        # dynamic dispatch sites: "line: description"
     is_test_file: bool = False
+    mounts: list[list] = field(default_factory=list)       # [owner, target, prefix, replace]: include_router/register_blueprint
 
 
 def detect(path: Path) -> str:

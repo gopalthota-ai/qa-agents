@@ -14,6 +14,7 @@ from .analyzers.python_analyzer import module_name
 from .graph.model import BlindSpot, Edge, EdgeType, Node, NodeType, Snapshot
 from .graph.store import GraphStore
 from .history import History, collect, git_branch, git_dirty, git_sha
+from .mounts import apply_mounts
 from .resolve import GlobalIndex, Resolver
 
 SHARED_TYPES = {NodeType.TABLE, NodeType.FLAG, NodeType.PACKAGE, NodeType.BOUNDARY}
@@ -49,6 +50,12 @@ class Indexer:
         if incremental and base is not None:
             changed = {rel for rel in files if hashes[rel] != base.file_hashes.get(rel)}
             deleted = set(base.file_hashes) - set(files)
+            # a changed router mount moves endpoints in files that did not change: re-index everything
+            if any(b"include_router" in (self.root / rel).read_bytes() or b"register_blueprint" in (self.root / rel).read_bytes()
+                   for rel in changed if rel.endswith(".py")) or any(
+                    n.attrs.get("mounts") for rel in deleted for n in self.store.nodes(base.id, path=rel, type=NodeType.MODULE)):
+                incremental = False
+        if incremental and base is not None:
             self.store.clone_snapshot(base.id, snap)
             neighbours = self._importers(snap.id, changed | deleted)
             to_analyze = sorted((changed | neighbours) - deleted)
@@ -65,11 +72,16 @@ class Indexer:
             analyses.append(analyze_file(self.root, rel))
             if i % 200 == 0:
                 self.progress(f"analyzed {i}/{len(to_analyze)}")
-        # module attrs carry imports/exports for later incremental resolution
+        # router mounts: fresh analyses plus (incremental) mounts recorded on unchanged modules
+        fresh = {fa.path for fa in analyses}
+        mounts = [m for fa in analyses for m in fa.mounts] + [
+            m for n in self.store.nodes(snap.id, type=NodeType.MODULE) if n.path not in fresh for m in n.attrs.get("mounts", [])]
+        apply_mounts(analyses, mounts)
+        # module attrs carry imports/exports/mounts for later incremental resolution
         for fa in analyses:
             for n in fa.nodes:
                 if n.type == NodeType.MODULE and n.id == fa.module_id:
-                    n.attrs.update({"imports": fa.imports, "exports": fa.exports})
+                    n.attrs.update({"imports": fa.imports, "exports": fa.exports, "mounts": fa.mounts})
             self.store.add_nodes(snap.id, fa.nodes)
             self.store.add_edges(snap.id, fa.edges)
         # resolution against the whole snapshot (store contents + fresh analyses)

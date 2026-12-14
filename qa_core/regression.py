@@ -63,7 +63,7 @@ def plan_regression(store: GraphStore, snap: Snapshot, base: Snapshot | None, ch
             reasons.append("references a symbol deleted or renamed by the change")
         if t.id in changed_test_ids:
             decision = D.REVIEW if decision == D.KEEP else decision
-            reasons.append("test itself modified in the change")
+            reasons.append("test added or modified by the change")
         if decision == D.KEEP and low_confidence and t.path and any(t.path.split("/")[-1].replace("test_", "").split(".")[0] in p for p in impacted_paths):
             decision = D.EXPAND
             reasons.append("low graph confidence: run whole module suite of impacted area")
@@ -84,7 +84,13 @@ def plan_regression(store: GraphStore, snap: Snapshot, base: Snapshot | None, ch
         if e.node.id not in covered_targets:
             decisions.append(RegressionDecision(test_id=f"proposed:{e.node.id}", decision=D.ADD, reasons=["impacted endpoint has no covering test"],
                                                 evidence=[e.node.id], risk=0.7, cohorts=affected_cohorts))
+    test_files = {f.path for f in changeset.files if (fn := store.node(snap.id, f"file:{f.path}")) and fn.attrs.get("test_file")}
     for s in changeset.symbols:
+        if s.path in test_files:
+            continue   # test helpers and fakes are not product code: never propose tests for them
+        node = store.node(snap.id, s.node_id)
+        if node is not None and node.attrs.get("kind") in ("variable", "type", "interface"):
+            continue   # constants and type declarations are exercised through the code that uses them, which gets its own decisions
         if s.kind != "deleted" and s.node_type == "symbol" and s.node_id not in covered_targets and not any(i.node.id == s.node_id for i in impact.tests):
             reach = any(s.node_id in {x.node.id for x in impact.impacted} for _ in [0])
             if not reach and not any(e.src.startswith("test:") for e in store.edges(snap.id, dst=s.node_id)):

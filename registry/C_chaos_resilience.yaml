@@ -1,7 +1,7 @@
 domain: C_chaos_resilience
 defaults: {safety_class: disruptive}
 capabilities:
-  - {id: chaos_experiment, name: Chaos engineering, description: "Controlled disruption to validate resilience.", priority_default: P0, applicability_signals: [{node_types: [Dependency, Service]}], supported_plugins: [toxiproxy, testcontainers, chaos-mesh, litmus]}
+  - {id: chaos_experiment, name: Chaos engineering, description: "Controlled disruption to validate resilience.", priority_default: P0, applicability_signals: [{node_types: [Service]}, {node_types: [Dependency], strength: weak, description: "an outbound dependency alone recommends chaos; dependency_failure covers its unavailability"}], supported_plugins: [toxiproxy, testcontainers, chaos-mesh, litmus]}
   - {id: fault_injection, name: Fault injection, description: "Failures at selected system boundaries.", priority_default: P0, supported_plugins: [toxiproxy, testcontainers]}
   - {id: failover, name: Failover testing, description: "Primary-to-secondary transitions.", priority_default: P1, applicability_signals: [{node_types: [Database, Region]}]}
   - {id: recovery, name: Recovery testing, description: "Recovery following failures.", priority_default: P0}

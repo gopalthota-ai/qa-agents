@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import Field
 
@@ -28,6 +29,8 @@ class ApplicabilitySignal(QAModel):
     change_kinds: list[str] = Field(default_factory=list)
     cohort_attributes: list[str] = Field(default_factory=list)
     description: str = ""
+    # weak: a match makes the capability relevant but never MANDATORY on its own (P0 -> RECOMMENDED)
+    strength: Literal["strong", "weak"] = "strong"
 
 
 class QualityCapability(QAModel):

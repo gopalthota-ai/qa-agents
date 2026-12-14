@@ -2,6 +2,8 @@
 server routes (express-style), tests (vitest/jest/playwright) and React components."""
 from __future__ import annotations
 
+import functools
+import posixpath
 import re
 from pathlib import Path
 
@@ -47,19 +49,37 @@ ROLE_MW = re.compile(r"(role|authori[sz]e|permit|can|allow)", re.IGNORECASE)
 TENANT_BOUNDARY, AUTH_BOUNDARY = "boundary:tenant", "boundary:auth"
 FLAG_FUNCS = {"isEnabled", "isFeatureEnabled", "featureEnabled", "flagEnabled", "useFlag", "useFeatureFlag", "getFlag", "variation", "isActive"}
 OUTBOUND = {"fetch", "axios", "got", "ky", "undici", "request"}
+WRAPPER_FN = re.compile(r"^[A-Za-z_$]*(Fetch|Request|fetch|request)[A-Za-z_$]*$")
 ENV_READ = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[['\"]([A-Z][A-Z0-9_]*)['\"]\]")
 ENV_URL = re.compile(r"_(SERVICE_)?(URL|URI|HOST|HOSTNAME|ENDPOINT|BASE_URL|ADDR|ADDRESS|DSN)$")
 LLM_ENV = re.compile(r"(LLM|OPENAI|ANTHROPIC|OLLAMA|GEMINI|MISTRAL|COHERE|BEDROCK|VERTEX|AZURE_AI|INFERENCE|CHAT_?MODEL|EMBEDDING)", re.IGNORECASE)
 TEST_HTTP_RECEIVERS = ("request", "api", "client", "http", "supertest", "agent")
 
 
+def _placeholders(s: str) -> str:
+    """Replace each balanced `${...}` (which may hold nested templates and braces) with `{}`."""
+    out, i = [], 0
+    while i < len(s):
+        if s.startswith("${", i):
+            depth, j = 1, i + 2
+            while j < len(s) and depth:
+                depth += {"{": 1, "}": -1}.get(s[j], 0)
+                j += 1
+            out.append("{}")
+            i = j
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
 def _path_pattern(raw: str) -> str:
-    s = raw.strip("`'\"")
-    s = re.sub(r"^\$\{[^}]*\}", "", s)             # strip `${this.baseUrl}` prefix
-    s = re.sub(r"^https?://[^/]+", "", s)          # strip absolute host
-    s = re.sub(r"\$\{[^}]*\}", "{}", s)
-    s = re.sub(r":[A-Za-z_]+", "{}", s)            # express-style :id
-    return s.split("?")[0] or "/"
+    s = _placeholders(raw.strip("`'\""))
+    s = re.sub(r"^\{\}(?=/)", "", s)               # strip `${this.baseUrl}` prefix; absolute hosts are kept for the resolver
+    s = re.sub(r"(?<=/):[A-Za-z_]+", "{}", s)      # express-style :id
+    s = s.split("?")[0]
+    s = re.sub(r"(?<=[^/{}])\{\}$", "", s)          # `/api/threads${qs}`: a trailing placeholder glued to a segment is a query string
+    return s or "/"
 
 
 class _TS:
@@ -319,13 +339,17 @@ class _TS:
             self.sym_id = saved
             self.scope.pop()
             return True
-        # HTTP consumers: fetch(url, {method}), axios.get(url), http.post(url), this.http.get(url)
-        if parts and (parts[-1] == "fetch" or (len(parts) >= 2 and parts[-1] in HTTP_METHODS and parts[-2] in
+        # HTTP consumers: fetch(url, {method}), axios.get(url), http.post(url), this.http.get(url), and project wrappers such as
+        # apiFetch("/api/x", {method: "POST"}) / authRequest(...) when called with a literal URL path
+        wrapper = bool(parts) and parts[-1] != "fetch" and WRAPPER_FN.match(parts[-1]) is not None
+        if parts and (parts[-1] == "fetch" or wrapper or (len(parts) >= 2 and parts[-1] in HTTP_METHODS and parts[-2] in
                                                 ("axios", "http", "client", "api", "request", "ky", "got", "$http", "httpClient"))) and arglist:
             url = _text(arglist[0], self.src)
-            if url[:1] in "'\"`":
-                method = parts[-1].upper() if parts[-1] != "fetch" else "GET"
-                if parts[-1] == "fetch" and len(arglist) > 1:
+            if wrapper and not _path_pattern(url).lstrip("{}").startswith("/"):
+                url = ""
+            if url and url[0] in "'\"`":
+                method = parts[-1].upper() if parts[-1] != "fetch" and not wrapper else "GET"
+                if (parts[-1] == "fetch" or wrapper) and len(arglist) > 1:
                     m = re.search(r"method:\s*['\"](\w+)['\"]", _text(arglist[1], self.src))
                     if m:
                         method = m.group(1).upper()
@@ -400,4 +424,81 @@ def analyze(root: Path, rel: str, source: bytes, lang: str) -> FileAnalysis:
     if tree.root_node.has_error:
         fa.parse_errors.append(f"{rel}: syntax errors (partial analysis)")
     _TS(fa, rel, source, lang).run(tree.root_node)
+    _apply_path_aliases(root, rel, fa)
     return fa
+
+
+def _load_jsonc(path: Path) -> dict:
+    """tsconfig/jsconfig allow comments and trailing commas."""
+    import json
+
+    text = path.read_text(errors="replace")
+    text = re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or "", text, flags=re.DOTALL)
+    text = re.sub(r",(\s*[}\]])", r"\1", text)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@functools.lru_cache(maxsize=256)
+def _aliases_for_dir(root: str, rel_dir: str) -> tuple[str, tuple[tuple[str, str], ...]] | None:
+    """Nearest tsconfig/jsconfig `compilerOptions.paths` above rel_dir: (base dir relative to root, ((pattern, target), ...))."""
+    d = Path(rel_dir)
+    while True:
+        for name in ("tsconfig.json", "jsconfig.json"):
+            cfg = Path(root) / d / name
+            if cfg.is_file():
+                data, seen = _load_jsonc(cfg), 0
+                opts = data.get("compilerOptions", {}) if isinstance(data.get("compilerOptions"), dict) else {}
+                cfg_dir = d
+                while "paths" not in opts and isinstance(data.get("extends"), str) and data["extends"].startswith(".") and seen < 3:
+                    ext = (cfg.parent / data["extends"]).resolve()
+                    ext = ext if ext.suffix == ".json" else ext.with_suffix(".json")
+                    if not ext.is_file() or Path(root).resolve() not in ext.parents:
+                        break
+                    cfg, data, seen = ext, _load_jsonc(ext), seen + 1
+                    opts = data.get("compilerOptions", {}) if isinstance(data.get("compilerOptions"), dict) else {}
+                    cfg_dir = ext.parent.relative_to(Path(root).resolve())
+                paths = opts.get("paths")
+                if not isinstance(paths, dict) or not paths:
+                    return None
+                base = posixpath.normpath(posixpath.join(cfg_dir.as_posix(), str(opts.get("baseUrl", "."))))
+                return base, tuple((k, v[0]) for k, v in paths.items() if isinstance(v, list) and v and isinstance(v[0], str))
+        if d == Path(".") or d == Path(""):
+            return None
+        d = d.parent
+
+
+def _resolve_alias(source: str, rel: str, aliases: tuple[str, tuple[tuple[str, str], ...]]) -> str | None:
+    base, pairs = aliases
+    for pattern, target in pairs:
+        if "*" in pattern:
+            pre, post = pattern.split("*", 1)
+            if source.startswith(pre) and source.endswith(post) and len(source) >= len(pre) + len(post):
+                star = source[len(pre): len(source) - len(post)]
+                hit = target.replace("*", star)
+                break
+        elif source == pattern:
+            hit = target
+            break
+    else:
+        return None
+    dest = posixpath.normpath(posixpath.join(base, hit))
+    out = posixpath.relpath(dest, posixpath.dirname(rel) or ".")
+    return out if out.startswith(".") else "./" + out
+
+
+def _apply_path_aliases(root: Path, rel: str, fa: FileAnalysis) -> None:
+    """Rewrite `@/lib/api` style imports (tsconfig `paths`) to relative imports so they resolve to repo modules."""
+    aliases = _aliases_for_dir(str(root), posixpath.dirname(rel) or ".")
+    if not aliases:
+        return
+    for k, v in list(fa.imports.items()):
+        src, sep, name = v.partition("#")
+        if not src.startswith(".") and (new := _resolve_alias(src, rel, aliases)):
+            fa.imports[k] = f"{new}{sep}{name}"
+    for ref in fa.refs:
+        if ref.kind == "import" and ref.parts and not ref.parts[0].startswith(".") and (new := _resolve_alias(ref.parts[0], rel, aliases)):
+            ref.parts = [new, *ref.parts[1:]]

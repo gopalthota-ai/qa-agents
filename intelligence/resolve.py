@@ -67,6 +67,7 @@ class Resolver:
 
     # -- entry -----------------------------------------------------------------------------------
     def resolve(self, analyses: list[FileAnalysis]) -> Resolution:
+        self._canonicalize_imports(analyses)
         for fa in analyses:
             for ref in fa.refs:
                 if fa.lang == "python":
@@ -78,6 +79,52 @@ class Resolver:
             for h in fa.http_refs:
                 self._http(fa, h)
         return self.res
+
+    # -- python source roots ----------------------------------------------------------------------
+    def _canonicalize_imports(self, analyses: list[FileAnalysis]) -> None:
+        """Map imports written against a source root to repo-relative module names.
+
+        A backend in `backend/` imports `app.services.x`; the module is indexed as `backend.app.services.x`. When an
+        import's top-level name is not a repo top-level package but is a package under exactly one directory prefix
+        (ties broken by the importer's own prefix), the import is rewritten to that module. Otherwise it is left as is."""
+        roots: dict[str, set[str]] = defaultdict(set)
+        for name, mid in self.ix.modules.items():
+            if self.ix.module_attrs.get(mid, {}).get("lang") != "python":
+                continue
+            parts = name.split(".")
+            for i in range(1, len(parts)):
+                roots[parts[i]].add(".".join(parts[:i]))
+        if not roots:
+            return
+
+        def canon(dotted: str, importer: str) -> str:
+            top = dotted.split(".")[0]
+            if not top or top in self.py_tops or top not in roots:
+                return dotted
+            cands = sorted(roots[top])
+            if len(cands) > 1:
+                exact = [c for c in cands if self._py_module_for(f"{c}.{dotted}") not in (None, self.ix.modules.get(c))
+                         and (self.ix.modules.get(f"{c}.{top}") or any(m.startswith(f"{c}.{top}.") for m in self.ix.modules))]
+                cands = exact if exact else cands
+            if len(cands) > 1:
+                own = [c for c in cands if importer == c or importer.startswith(c + ".")]
+                cands = [max(own, key=len)] if own else cands
+            return f"{cands[0]}.{dotted}" if len(cands) == 1 else dotted
+
+        fresh = {fa.module_id for fa in analyses}
+        for fa in analyses:
+            if fa.lang != "python" or not fa.module_id:
+                continue
+            importer = fa.module_id.split(":", 1)[1]
+            fa.imports = {k: canon(v, importer) for k, v in fa.imports.items()}
+            self.ix.module_attrs.setdefault(fa.module_id, {})["imports"] = fa.imports
+            for ref in fa.refs:
+                if ref.kind == "import":
+                    ref.parts = canon(".".join(ref.parts), importer).split(".")
+        for mid, attrs in self.ix.module_attrs.items():   # stored modules (incremental indexing)
+            if mid not in fresh and attrs.get("lang") == "python" and attrs.get("imports"):
+                importer = mid.split(":", 1)[1]
+                attrs["imports"] = {k: canon(v, importer) for k, v in attrs["imports"].items()}
 
     def _edge(self, src: str, dst: str, et: EdgeType, path: str, conf: float, **attrs) -> None:
         if src == dst:
@@ -327,6 +374,14 @@ class Resolver:
 
     # -- http ------------------------------------------------------------------------------------
     def _http(self, fa: FileAnalysis, h: HttpRef) -> None:
+        target = http_target(h.path_pattern)
+        if target is None:          # not a URL path (e.g. dict.get("timestamp")): not an HTTP call
+            self.res.stats["http_not_path"] += 1
+            return
+        if target.startswith("external:"):  # a third-party host: a dependency call, never one of this product's endpoints
+            self.res.stats["resolved_http_external"] += 1
+            return
+        h = HttpRef(src=h.src, method=h.method, path_pattern=target, line=h.line)
         eid = self.ix.endpoints.get((h.method, h.path_pattern.rstrip("/") or "/"))
         if eid is None:
             # tolerate trailing placeholder differences: /orders/{}/transition/paid vs /orders/{}/transition/{}
@@ -341,6 +396,23 @@ class Resolver:
         et = EdgeType.COVERS if h.src.startswith("test:") else EdgeType.CONSUMES
         self._edge(h.src, eid, et, fa.path, 0.85, http=True)
         self.res.stats["http_matched"] += 1
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "{}", "testserver", "test"}
+
+
+def http_target(pattern: str) -> str | None:
+    """Classify a client call's URL pattern: an internal path ('/api/x'), 'external:<host>', or None (not a URL)."""
+    p = pattern.strip()
+    if "://" in p:
+        rest = p.split("://", 1)[1]
+        host, _, path = rest.partition("/")
+        if host.split(":")[0].lower() in LOCAL_HOSTS:
+            return "/" + path
+        return f"external:{host.lower()}"
+    while p.startswith("{}"):   # `${API_BASE}/api/x` -> '/api/x'
+        p = p[2:]
+    return p if p.startswith("/") else None
 
 
 def _pattern_match(endpoint_pattern: str, call_pattern: str) -> bool:

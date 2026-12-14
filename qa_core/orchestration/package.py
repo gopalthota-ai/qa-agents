@@ -84,7 +84,9 @@ def render_package(p: QualityPackage, pr_mode: bool = False) -> str:
     if cov.get("by_requirement"):
         out += ["| requirement | cases |", "|---|---|", *[f"| {k} | {', '.join(v) or '**none**'} |" for k, v in cov["by_requirement"].items()], ""]
     rg = p.regression
-    out += [_h(9), "", (f"Select {len(rg.selected)} of {rg.total_tests}: baseline {len(rg.baseline)}, impacted {len(rg.impacted)}, history {len(rg.history)}, "
+    changed_tests = sum(1 for d in rg.decisions if "test added or modified by the change" in d.reasons)
+    out += [_h(9), "", (f"Select {len(rg.selected)} of {rg.total_tests}: changed in this change {changed_tests}, baseline {len(rg.baseline)}, "
+                        f"impacted {len(rg.impacted)}, history {len(rg.history)}, "
                         f"expanded {len(rg.expanded)}, sampled {len(rg.sampled)} ({int(rg.sample_rate * 100)}% of {rg.excluded_count + len(rg.sampled)} excluded)."), "",
             "| test | decision | reasons |", "|---|---|---|",
             *[f"| `{d.test_id}` | {d.decision.value}{' (approval)' if d.requires_approval else ''} | {'; '.join(d.reasons)[:140]} |"
