@@ -44,6 +44,9 @@ class GraphStore:
         q = "SELECT doc FROM snapshots WHERE product_id = ?" + (" AND branch = ?" if branch else "")
         rows = self.conn.execute(q, (product_id, branch) if branch else (product_id,)).fetchall()
         snaps = [Snapshot.model_validate_json(r[0]) for r in rows]
+        if not branch:
+            # `ref:<sha>` snapshots index a past commit for change analysis; they are never the product's current state
+            snaps = [s for s in snaps if not (s.branch or "").startswith("ref:")] or snaps
         return max(snaps, key=lambda s: s.analyzed_at) if snaps else None
 
     def list_snapshots(self, product_id: str | None = None) -> list[Snapshot]:

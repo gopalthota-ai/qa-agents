@@ -90,3 +90,32 @@ export function Table({ cols, rows, empty = "Nothing yet." }: { cols: string[]; 
 }
 
 export const short = (s?: string | null, n = 10) => (s ? s.slice(0, n) : "-");
+
+/** Readable name for a graph node id: `symbol:backend.app.api.admin.list_users` -> `list_users (backend.app.api.admin)`. */
+export function nice(id?: string | null): string {
+  if (!id) return "-";
+  if (id.startsWith("proposed:")) return nice(id.slice(9));
+  const i = id.indexOf(":");
+  if (i < 0) return id;
+  const kind = id.slice(0, i);
+  const rest = id.slice(i + 1);
+  if (kind === "endpoint") return rest;
+  if (kind === "test") {
+    const [path, name] = rest.split("::");
+    return name ? `${name} (${path})` : path;
+  }
+  if (kind === "symbol" || kind === "component") {
+    const ts = rest.lastIndexOf(":");
+    if (ts > 0) return `${rest.slice(ts + 1)} (${rest.slice(0, ts)})`;
+    const dot = rest.lastIndexOf(".");
+    return dot > 0 ? `${rest.slice(dot + 1)} (${rest.slice(0, dot)})` : rest;
+  }
+  if (kind === "table") return `table ${rest}`;
+  if (kind === "dependency") return `${rest} (outside service)`;
+  if (kind === "boundary") return `${rest} boundary`;
+  if (kind === "file") return rest;
+  return rest;
+}
+
+export const Bullets = ({ items, empty = "None." }: { items: ReactNode[]; empty?: string }) =>
+  items.length ? <ul className="bullets">{items.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="muted">{empty}</p>;

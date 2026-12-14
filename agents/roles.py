@@ -144,6 +144,32 @@ def quality_architect(ctx: AgentContext, digest_text: str, template: Strategy, m
     return template
 
 
+CASE_CAPABILITIES = ("api", "negative", "boundary", "state_transition", "decision_table", "integration", "e2e", "concurrency", "idempotency",
+                     "race_condition", "authentication", "authorization", "feature_interaction", "configuration_combination", "long_running_workflow")
+_CASE_KEYWORDS = (
+    ("idempotency", r"idempot|twice|duplicate|re-?run|repeat"),
+    ("race_condition", r"\brace\b"),
+    ("concurrency", r"concurren|simultaneous|parallel"),
+    ("authorization", r"unauthori[sz]ed|forbidden|wrong[- ]role|non-?admin|permission|access denied|403"),
+    ("authentication", r"unauthenticat|without (a )?token|login|session|401"),
+    ("negative", r"invalid|malformed|reject|error|fail|graceful"),
+    ("boundary", r"empty|limit|maximum|minimum|\bcap\b|zero|boundary|at most|first \w+"),
+    ("state_transition", r"state|transition|status change"),
+)
+
+
+def case_capability(proposed: str, title: str) -> str:
+    """Map a model-proposed capability onto a registry id: keep a valid id, otherwise infer one from the case title."""
+    cap = (proposed or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if cap in CASE_CAPABILITIES:
+        return cap
+    text = title.lower()
+    for cid, pattern in _CASE_KEYWORDS:
+        if re.search(pattern, text):
+            return cid
+    return "api" if re.search(r"\b(get|post|put|patch|delete)\b|/api/|endpoint", text) else "integration"
+
+
 def functional_quality(ctx: AgentContext, digest_text: str, template_cases: list[TestCase], requirements: list[Requirement], start_index: int) -> list[TestCase]:
     if not ctx.allows("T4", "Functional Quality agent"):
         return []
@@ -151,7 +177,8 @@ def functional_quality(ctx: AgentContext, digest_text: str, template_cases: list
     existing = "\n".join(f"- {c.title}" for c in template_cases[:40])
     system = ("Role: Functional Quality. Design ADDITIONAL test cases not already in EXISTING: business-rule, state-transition, boundary, "
               "concurrency, idempotency and failure-path cases for the impacted nodes, plus one case per REQUIREMENT lacking coverage. "
-              "Each case cites node_ids from CONTEXT and requirement_ids when applicable. Steps are concrete and executable.")
+              "Each case cites node_ids from CONTEXT and requirement_ids when applicable. Steps are concrete and executable. "
+              f"capability_id must be one of: {', '.join(CASE_CAPABILITIES)}.")
     out = ctx.structured(Role.CODE, CasesOut, system, [(f"CONTEXT:\n{digest_text}\nREQUIREMENTS:\n{req_text}\nEXISTING:\n{existing}", False)],
                          what="functional_quality")
     if not out:
@@ -160,7 +187,7 @@ def functional_quality(ctx: AgentContext, digest_text: str, template_cases: list
     known_reqs = {r.id for r in requirements}
     for i, c in enumerate(out.cases[:40], start_index + 1):
         nodes = ctx.ground(c.node_ids)
-        cases.append(TestCase(id=f"TC-{i:03d}", title=c.title[:160], capability_id=c.capability_id, type=c.type, priority=c.priority if c.priority in ("P0", "P1", "P2") else "P1",
+        cases.append(TestCase(id=f"TC-{i:03d}", title=c.title[:160], capability_id=case_capability(c.capability_id, c.title), type=c.type, priority=c.priority if c.priority in ("P0", "P1", "P2") else "P1",
                               preconditions=c.preconditions, steps=c.steps, expected=c.expected,
                               trace=Trace(node_ids=nodes, requirement_ids=[r for r in c.requirement_ids if r in known_reqs]), generated_by="llm",
                               automation_candidate=bool(nodes)))

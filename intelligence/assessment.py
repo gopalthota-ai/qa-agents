@@ -138,9 +138,13 @@ def _n_recommend(state: _State) -> dict:
     eps = [g for g in gaps if g.kind == "endpoint"]
     if eps:
         scoped = [g for g in eps if g.tenant_scoped]
-        recs.append(f"{len(eps)} endpoints have no test; {len(scoped)} of them are tenant-scoped — add tenant-isolation tests first.")
+        if scoped:
+            recs.append(f"{len(eps)} endpoints have no API test; {len(scoped)} of them hold per-customer data: add tenant-isolation tests for those first.")
+        else:
+            recs.append(f"{len(eps)} endpoints have no API test: start with the riskiest ones listed below.")
     if snap.scores.dependency_resolution < 0.8:
-        recs.append("Dependency resolution is below 0.8: impact analysis will be conservative. Import coverage or runtime traces.")
+        recs.append(f"{int(snap.scores.dependency_resolution * 100)}% of code references could be followed statically, so impact analysis stays "
+                    "conservative (it tests more rather than less). Importing coverage or runtime traces sharpens it.")
     if any(b.kind == "no_coverage" for b in snap.blind_spots):
         recs.append("Import a coverage run (`qa product coverage --import <coverage.json>`) to turn static test mapping into measured mapping.")
     if any(b.kind == "tier2_language" for b in snap.blind_spots):
@@ -148,9 +152,9 @@ def _n_recommend(state: _State) -> dict:
     if prof.tenancy == "multi-tenant" and not prof.baseline_suites:
         recs.append("Multi-tenant product without baseline suites: set `baseline_suites` so tenant isolation always runs in regression.")
     if risks and risks[0].covered_by_tests == 0:
-        recs.append(f"Highest-risk symbol {risks[0].node_id} is reached by no test.")
+        recs.append(f"The riskiest code, {_readable(risks[0].node_id)}, is reached by no test.")
     if not prof.critical_paths:
-        recs.append("Declare `critical_paths` (business-critical node ids) so they are never cut from a test budget.")
+        recs.append("Mark business-critical code as `critical_paths` so its tests are never cut when the test budget is tight.")
     return {"recs": recs}
 
 
@@ -184,6 +188,18 @@ def build_graph():
 def assess(store: GraphStore, snap: Snapshot, repo_root: Path, workspace: Path) -> ProductAssessment:
     out = build_graph().invoke({"store": store, "snapshot": snap, "repo_root": repo_root, "workspace": workspace})
     return out["assessment"]
+
+
+def _readable(node_id: str) -> str:
+    """`symbol:backend.app.api.admin.require_admin` -> `require_admin (backend.app.api.admin)`."""
+    kind, _, rest = node_id.partition(":")
+    if kind == "endpoint":
+        return rest
+    if ":" in rest:   # TypeScript: path:name
+        path, _, name = rest.rpartition(":")
+        return f"{name} ({path})"
+    mod, _, name = rest.rpartition(".")
+    return f"{name} ({mod})" if mod else rest
 
 
 def render_markdown(a: ProductAssessment) -> str:
