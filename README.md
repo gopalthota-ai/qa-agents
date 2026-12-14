@@ -1,5 +1,7 @@
 # qa-agents
 
+[![CI](https://github.com/gopalthota-ai/qa-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/gopalthota-ai/qa-agents/actions/workflows/ci.yml)
+
 **Local-first, model-agnostic AI Quality Engineering platform.**
 
 For any software change, qa-agents answers: *what could break, which customers are affected, what must be

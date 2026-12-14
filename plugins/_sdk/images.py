@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,9 @@ class ImageBuildError(RuntimeError):
 
 
 def docker_available() -> bool:
+    """False when QA_DOCKER=off (plan-only mode, and the fast CI job) or when no Docker daemon answers."""
+    if os.environ.get("QA_DOCKER", "").lower() in ("off", "0", "false", "no"):
+        return False
     return shutil.which("docker") is not None and subprocess.run(["docker", "info"], capture_output=True, check=False, timeout=30).returncode == 0
 
 
