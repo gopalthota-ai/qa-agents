@@ -102,5 +102,8 @@ jobs:
         run: |
           uv sync --locked --extra dev --extra server --extra mcp
           (cd web && npm ci --no-audit --no-fund && npm run build)
+      - name: Pull the browser-executor image
+        # the test skips when the image is absent (so laptops never pull ~2 GB unasked); CI pulls it so the test runs
+        run: docker pull "$(uv run python -c 'from execution.manual.browser import PW_IMAGE; print(PW_IMAGE)')"
       - name: Docker-backed tests
-        run: uv run pytest -q tests/*docker*.py tests/test_plugin_certification.py
+        run: uv run pytest -q -rs tests/*docker*.py tests/test_plugin_certification.py
