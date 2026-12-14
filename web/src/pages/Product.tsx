@@ -53,7 +53,7 @@ function Overview({ pid }: { pid: string }) {
 
 function Changes({ pid, canWrite }: { pid: string; canWrite: boolean }) {
   const { data, reload } = useApi<any[]>(`/products/${pid}/packages`);
-  const [f, setF] = useState({ base: "HEAD~1", head: "HEAD", title: "", profile: "quick" });
+  const [f, setF] = useState({ base: "HEAD~1", head: "HEAD", title: "", profile: "quick", use_llm: true });
   return (
     <>
       {canWrite && (
@@ -65,6 +65,9 @@ function Changes({ pid, canWrite }: { pid: string; canWrite: boolean }) {
             <select value={f.profile} onChange={(e) => setF({ ...f, profile: e.target.value })}>
               {["quick", "standard", "deep"].map((p) => <option key={p}>{p}</option>)}
             </select>
+            <label title="Use the configured AI models when reachable; otherwise rules only">
+              <input type="checkbox" checked={f.use_llm} onChange={(e) => setF({ ...f, use_llm: e.target.checked })} /> Use AI models
+            </label>
           </div>
           <JobRunner label="Analyze" start={() => post(`/products/${pid}/changes`, f)} onDone={reload} />
         </Card>

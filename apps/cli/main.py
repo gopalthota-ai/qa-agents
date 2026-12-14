@@ -321,12 +321,11 @@ def graph_eval_impact(product: str, cases: Path) -> None:
 def _gateway(no_llm: bool):
     if no_llm:
         return None
-    from qa_core.model_gateway import ModelGateway, load_config
+    from qa_core.model_gateway import gateway_if_reachable
 
-    gw = ModelGateway(load_config())
-    if not any(gw.health().values()):
+    gw = gateway_if_reachable()
+    if gw is None:
         console.print("[yellow]no model provider reachable: running deterministic tiers only[/yellow]")
-        return None
     return gw
 
 

@@ -34,11 +34,13 @@ def list_products() -> list[dict]:
 
 @mcp.tool()
 def analyze_change(product: str, base: str = "HEAD~1", head: str | None = "HEAD", title: str = "") -> dict:
-    """What could break, which customers are affected and what must be validated for a commit range (deterministic, no model calls)."""
+    """What could break, which customers are affected and what must be validated for a commit range (uses the configured models
+    when reachable, otherwise deterministic tiers only)."""
+    from qa_core.model_gateway import gateway_if_reachable
     from qa_core.orchestration import run_change_workflow, write_package
 
     svc = _svc()
-    pkg = run_change_workflow(svc, product, base, head, profile="quick", gateway=None, title=title)
+    pkg = run_change_workflow(svc, product, base, head, profile="quick", gateway=gateway_if_reachable(), title=title)
     md, _ = write_package(pkg, svc.workspace / "products" / product / "packages")
     mandatory = [d.capability_id for d in pkg.applicability.decisions if d.classification.value == "MANDATORY"]
     return {"package": pkg.run_id, "risk": f"{pkg.risk.level} ({pkg.risk.score})", "impacted_endpoints": pkg.impact_summary.get("endpoints", [])[:20],

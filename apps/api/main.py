@@ -232,6 +232,7 @@ class ChangeIn(BaseModel):
     title: str = ""
     description: str = ""
     patch_versions: list[str] = Field(default_factory=list)
+    use_llm: bool = True   # use the configured models when reachable; false = deterministic tiers only
 
 
 @app.post("/api/v1/products/{product_id}/changes", status_code=202)
@@ -240,10 +241,12 @@ def analyze_change(product_id: str, body: ChangeIn, p: Annotated[Principal, Depe
     _product(svc, product_id)
 
     def run(log):
+        from qa_core.model_gateway import gateway_if_reachable
         from qa_core.orchestration import run_change_workflow, write_package
 
-        log(f"analyzing {body.base}..{body.head or 'working tree'}")
-        pkg = run_change_workflow(svc, product_id, body.base, body.head, profile=body.profile, gateway=None, title=body.title, description=body.description,
+        gw = gateway_if_reachable(body.use_llm)
+        log(f"analyzing {body.base}..{body.head or 'working tree'} · models: {'on' if gw else 'off (deterministic tiers only)'}")
+        pkg = run_change_workflow(svc, product_id, body.base, body.head, profile=body.profile, gateway=gw, title=body.title, description=body.description,
                                   workflow="patch" if body.patch_versions else "change", target_versions=body.patch_versions or None)
         write_package(pkg, svc.workspace / "products" / product_id / "packages")
         return {"package": pkg.run_id, "risk": str(pkg.risk.level), "cases": len(pkg.test_cases), "selected": len(pkg.regression.selected)}
@@ -302,7 +305,9 @@ def automate(product_id: str, body: AutomateIn, p: Annotated[Principal, Depends(
 
         opts = AutomationOptions(environment_id=body.environment, plugins=body.plugins, enable=body.enable, approve_disruptive_by=body.approve_disruptive_by,
                                  mode=body.mode, profile="quick")
-        rep = run_automation(svc, load_package(pkg_path), opts, gateway=None, progress=log)
+        from qa_core.model_gateway import gateway_if_reachable
+
+        rep = run_automation(svc, load_package(pkg_path), opts, gateway=gateway_if_reachable(), progress=log)
         write_report(rep, svc.workspace / "products" / product_id / "executions")
         return {"execution": rep.id, "metrics": rep.metrics, "release": rep.release.decision if rep.release else None}
 
