@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { post } from "../api";
-import { Badge, Card, ErrorLine, JobRunner, Table, short, useApi } from "../ui";
+import { Badge, Bullets, Card, ErrorLine, JobRunner, Table, nice, short, useApi } from "../ui";
 
 const TABS = ["overview", "changes", "executions", "releases", "defects", "patches"];
 
@@ -29,24 +29,51 @@ function Overview({ pid }: { pid: string }) {
   const { data, error } = useApi<any>(`/products/${pid}`);
   const a = useApi<any>(`/products/${pid}/assessment`);
   const prof = data?.profile;
+  const as = a.data?.assessment;
+  const tiers = prof?.tiers || {};
   return (
     <>
       <ErrorLine error={error} />
       {prof && (
-        <Card title="Product profile">
+        <Card title="What qa-agents understood about this product">
           <dl className="kv">
-            <dt>Frameworks</dt><dd>{(prof.frameworks || []).join(", ") || "-"}</dd>
-            <dt>Languages (files by tier)</dt><dd>{Object.entries(prof.tiers || {}).map(([k, v]) => `tier ${k}: ${v}`).join(" · ") || "-"}</dd>
-            <dt>Endpoints</dt><dd>{prof.endpoints}</dd>
-            <dt>Tenancy</dt><dd>{prof.tenancy}</dd>
-            <dt>Configuration</dt><dd><code>{JSON.stringify(data.config)}</code></dd>
+            <dt>Built with</dt><dd>{(prof.frameworks || []).join(", ") || "-"}</dd>
+            <dt>API endpoints found</dt><dd>{prof.endpoints}</dd>
+            <dt>Files analyzed in depth</dt><dd>{tiers["1"] ?? 0} (Python, TypeScript){tiers["2"] ? ` · ${tiers["2"]} partially` : ""}{tiers["3"] ? ` · ${tiers["3"]} as plain text (docs, config)` : ""}</dd>
+            <dt>Customers share one deployment?</dt><dd>{prof.tenancy === "multi-tenant" ? "yes (multi-tenant)" : prof.tenancy === "single-tenant" ? "no (single-tenant)" : prof.tenancy}</dd>
+            {as && <dt>Code version</dt>}{as && <dd><code>{String(as.sha || "").slice(0, 10)}</code></dd>}
           </dl>
         </Card>
       )}
-      <Card title="Assessment (coverage gaps, risk, blind spots)">
-        <ErrorLine error={a.error} />
-        {a.data && <pre className="md">{a.data.markdown}</pre>}
-      </Card>
+      <ErrorLine error={a.error} />
+      {as && (
+        <>
+          <Card title="Health check">
+            <dl className="kv">
+              <dt>Endpoints no test calls over HTTP</dt>
+              <dd>
+                {as.untested_endpoints} of {as.endpoints}
+                <p className="muted">Counts tests that call the API itself. Tests that call functions directly (unit tests) don't count here, so a
+                  project with good unit tests can still show every endpoint.</p>
+              </dd>
+              <dt>Tests linked to the code they test</dt><dd>{Math.round((as.scores?.test_mapping ?? 0) * 100)}%</dd>
+              <dt>References resolved</dt><dd>{Math.round((as.scores?.dependency_resolution ?? 0) * 100)}% <span className="muted">(the rest are dynamic calls static analysis can't follow)</span></dd>
+            </dl>
+            <h3>Suggestions</h3>
+            <Bullets items={as.recommendations || []} />
+          </Card>
+          <Card title="Riskiest code (many callers, few tests)">
+            <Table
+              cols={["Code", "Risk", "Tests covering it"]}
+              rows={(as.risk_heat_map || []).slice(0, 12).map((r: any) => [nice(r.node_id), r.risk.toFixed(2), r.covered_by_tests])}
+            />
+          </Card>
+          <Card title="What the analysis could not see">
+            <Bullets items={(as.blind_spots || []).map((b: any) => b.detail || b.kind)} />
+          </Card>
+          <details className="raw"><summary>Full assessment report (Markdown)</summary><pre className="md">{a.data.markdown}</pre></details>
+        </>
+      )}
     </>
   );
 }
