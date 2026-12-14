@@ -53,7 +53,8 @@ def dependency_services(deps: list[dict[str, Any]]) -> list[ServiceSpec]:
             out.append(stub_service(d["name"], port, st.get("json") or {}, float(st.get("delay_s", 0)), str(st.get("mode", "json"))))
         elif d.get("image"):
             out.append(ServiceSpec(name=d["name"], image=d["image"], command=list(d.get("command") or []), port=port, health_path=d.get("health_path"),
-                                   env={str(k): str(v) for k, v in (d.get("service_env") or {}).items()}, writable=bool(d.get("writable", True))))
+                                   env={str(k): str(v) for k, v in (d.get("service_env") or {}).items()}, writable=bool(d.get("writable", True)),
+                                   user=str(d["user"]) if d.get("user") else None))
     return out
 
 
@@ -65,6 +66,9 @@ def dependency_env(deps: list[dict[str, Any]], host_for: dict[str, str] | None =
         if not var:
             continue
         target = (host_for or {}).get(d["name"], f"{d['name']}:{int(d.get('port', 9000))}")
+        if d.get("url"):   # full connection string, e.g. postgresql+asyncpg://qa:qa@{host}/qa
+            env[str(var)] = str(d["url"]).format(host=target)
+            continue
         scheme = "http://" if d.get("kind", "http") in ("http", "llm") else ""
         env[str(var)] = f"{scheme}{target}"
     return env

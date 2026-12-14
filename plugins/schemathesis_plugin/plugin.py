@@ -17,6 +17,7 @@ from plugins._sdk import (
     docker_available,
     ensure_image,
 )
+from plugins._sdk.stubs import dependency_env, dependency_services
 from plugins._sdk.sut import auth_env, from_config, login_shell
 from qa_core.schemas import (
     Environment,
@@ -87,6 +88,8 @@ class SchemathesisPlugin:
         if spec is None:
             raise RuntimeError("schemathesis needs the product running as a sandbox service (`qa product service <id> --detect`)")
         sc = from_config(service.get("config") or {})
+        deps = plan.get("dependencies") or []
+        spec = spec.model_copy(update={"env": {**spec.env, **dependency_env(deps)}})   # database, model and other dependencies start with it
         base = f"http://{spec.name}:{spec.port}"
         schema = f"{base}{sc.openapi_path or '/openapi.json'}"
         max_examples = int((plan.get("security_config") or {}).get("fuzz_examples", 25))
@@ -100,7 +103,8 @@ class SchemathesisPlugin:
         ])
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=["contract", "fuzz"], safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, inputs={f"generated/{p}": c for p, c in bundle.files.items()}, command=["sh", "-c", script],
-                            services=[spec], quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=900), env={"QA_BASE_URL": base, "QA_ENV": env.id, **auth_env(sc)})
+                            services=[*dependency_services(deps), spec], quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=900),
+                            env={"QA_BASE_URL": base, "QA_ENV": env.id, **auth_env(sc)})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         junit = next((e for e in evidence if e.labels.get("file") == "schemathesis-junit.xml"), None)

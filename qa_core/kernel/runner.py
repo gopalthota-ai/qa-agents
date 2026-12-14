@@ -138,6 +138,10 @@ class DockerRunner:
                    "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "-e", "HOME=/tmp"]
             if not svc.writable:
                 cmd += ["--read-only", "--tmpfs", "/tmp:rw,size=512m"]
+            if svc.user:
+                if svc.user in ("root", "0") or svc.user.startswith("0:"):
+                    raise ValueError(f"service {svc.name}: running as root is not allowed")
+                cmd += ["--user", svc.user]
             if svc.source_mount and src:
                 cmd += ["-v", f"{src}:/src:ro"]
             for k, v in svc.env.items():

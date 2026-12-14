@@ -162,18 +162,21 @@ class PytestPlugin:
         args = ["-q", "-p", "no:cacheprovider", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
         if collect_only:
             args.append("--collect-only")
-        pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(t) for t in [*gen_files, *targets])}"
+        proj = (self.conv.project_root if self.conv else "").strip("/")
+        rel = (lambda t: t[len(proj) + 1:] if proj and t.startswith(proj + "/") else t)   # run from the project folder: its imports and pytest settings apply
+        pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(rel(t)) for t in [*gen_files, *targets])}"
+        workdir = f"/work/app/{proj}" if proj else "/work/app"
         script = "set -o pipefail 2>/dev/null; " + " && ".join([
             copy_tree("/src", "/work/app"),
             "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
-            "cd /work/app",
+            f"cd {shlex.quote(workdir)}",
             pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code",
         ])
         caps = capability_ids or sorted({m["capability_id"] for m in bundle.tests.values()} | ({"regression"} if targets else set()))
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
-                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", **(extra_env or {})})
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {})})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)
@@ -195,7 +198,9 @@ class PytestPlugin:
                     break
             if outcome == StepStatus.SKIPPED and not msg:
                 msg = str((t.get("setup") or {}).get("longrepr") or "")
-            out.append(ExecutionResult(job_id=job.id, test_id=f"test:{t['nodeid']}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
+            proj = (self.conv.project_root if self.conv else "").strip("/")
+            nodeid = f"{proj}/{t['nodeid']}" if proj and not t["nodeid"].startswith(proj + "/") else t["nodeid"]   # repo-relative, like the graph
+            out.append(ExecutionResult(job_id=job.id, test_id=f"test:{nodeid}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
                                        message=re.sub(r"\x1b\[[0-9;]*m", "", msg)[-4000:], evidence_ids=[report.id]))
         if not out:
             out.append(ExecutionResult(job_id=job.id, test_id="pytest:session", status=StepStatus.ERROR, message="no tests collected", evidence_ids=[report.id]))

@@ -21,6 +21,7 @@ from plugins._sdk import (
     docker_available,
 )
 from plugins._sdk.shell import copy_tree
+from plugins._sdk.stubs import dependency_env, dependency_services
 from plugins.pytest_plugin import PytestPlugin
 from qa_core.schemas import (
     Environment,
@@ -36,10 +37,21 @@ RUNNER_SRC = (Path(__file__).parent / "runner.py").read_text()
 MIGRATION_DIR_RE = re.compile(r"(^|/)(migrations?|db/versions|alembic/versions)$")
 
 
-def detect_migrations(repo: Path) -> dict[str, Any]:
+def _alembic_root(repo: Path) -> Path | None:
     if (repo / "alembic.ini").exists():
-        versions = next((p for p in repo.rglob("versions") if (p.parent / "env.py").exists()), None)
-        return {"tool": "alembic", "dir": str(versions.relative_to(repo)) if versions else "alembic/versions", "files": sorted(p.name for p in versions.glob("*.py")) if versions else []}
+        return repo
+    found = sorted((p.parent for p in repo.rglob("alembic.ini") if not ({".venv", "node_modules", ".git"} & set(p.relative_to(repo).parts))
+                    and len(p.relative_to(repo).parts) <= 4), key=lambda d: len(d.parts))
+    return found[0] if found else None
+
+
+def detect_migrations(repo: Path) -> dict[str, Any]:
+    root = _alembic_root(repo)
+    if root is not None:   # alembic.ini may live in a sub-project (backend/alembic.ini): commands run from there
+        versions = next((p for p in root.rglob("versions") if (p.parent / "env.py").exists()), None)
+        return {"tool": "alembic", "root": root.relative_to(repo).as_posix() if root != repo else "",
+                "dir": str(versions.relative_to(repo)) if versions else "alembic/versions",
+                "files": sorted(p.name for p in versions.glob("*.py")) if versions else []}
     if (repo / "prisma" / "schema.prisma").exists():
         return {"tool": "prisma", "dir": "prisma/migrations", "files": sorted(p.name for p in (repo / "prisma" / "migrations").glob("*")) if (repo / "prisma" / "migrations").exists() else []}
     if any(repo.glob("knexfile.*")):
@@ -85,10 +97,13 @@ class MigrationPlugin:
             return Bundle(files={}, mode=mode, notes=["no migrations in repository"])
         changed = [m.split(":", 1)[1] for m in plan.get("changed_migrations", [])]
         changed_ids = [Path(c).stem for c in changed]
+        if not changed_ids and not plan.get("full_suite"):
+            return Bundle(files={}, mode=mode, notes=[f"{tool}: no migration in this change; nothing to round-trip"])
         meta = {"case_id": None, "node_ids": plan.get("changed_migrations", []), "policy": True, "tool": tool, "changed": changed_ids}
         tests = {f"migration:{tool}::data_migration": {**meta, "capability_id": "data_migration"}, f"migration:{tool}::rollback": {**meta, "capability_id": "rollback"}}
         files = {"qa_generated/qa_migrate.py": RUNNER_SRC} if tool == "plain" else {}
-        files["qa_generated/migration-plan.json"] = json.dumps({"tool": tool, "dir": conventions.get("dir"), "changed": changed_ids, "all": conventions.get("files", []),
+        files["qa_generated/migration-plan.json"] = json.dumps({"tool": tool, "root": conventions.get("root", ""), "dir": conventions.get("dir"), "changed": changed_ids,
+                                                                "all": conventions.get("files", []),
                                                                 "seed": (plan.get("migrations_config") or {}).get("seed"),
                                                                 "steps": ["baseline (all but changed)", "seed", "checksum A", "up changed", "down changed", "checksum B == A", "up changed",
                                                                           "existing suite on migrated database"]}, indent=2)
@@ -141,14 +156,19 @@ class MigrationPlugin:
             cmds = ["s baseline true", f"s seed sh -c {q(seed)}" if seed else "s seed true", "s checksum_a true", f"s up sh -c {q(fwd)}", "s down false", "s checksum_b true", "s up_again true"]
         pytest_cmd = ("python -m pytest -q -p no:cacheprovider --json-report --json-report-file=/work/pytest-report.json -o cache_dir=/tmp/.pytest_cache "
                       "-x --maxfail=20 >/work/step-suite.log 2>&1; echo \"suite $?\" >> /work/steps.txt")
+        root = (mp.get("root") or "").strip("/")
+        workdir = f"/work/app/{root}" if root else "/work/app"
+        db = next((d for d in (plan or {}).get("dependencies") or [] if d.get("kind") == "db" and d.get("image") and d.get("env")), None)
+        db_env = dependency_env([db]) if db else {"DATABASE_URL": "/work/data/app.db"}   # a configured database (e.g. postgres) when the product needs one
         script = " ; ".join([
-            "set +e", copy_tree("/src", "/work/app"), "cp -R /work/generated/. /work/app/ 2>/dev/null", "cd /work/app", "mkdir -p /work/data",
-            "export DATABASE_URL=/work/data/app.db", ": > /work/steps.txt", step,
+            "set +e", copy_tree("/src", "/work/app"), "cp -R /work/generated/. /work/app/ 2>/dev/null", f"cd {q(workdir)}", "mkdir -p /work/data",
+            *[f"export {k}={q(v)}" for k, v in db_env.items()], f"export PYTHONPATH={q(workdir)}", ": > /work/steps.txt", step,
             " && ".join(cmds) + " ; echo \"chain $?\" >> /work/steps.txt",
             f"if [ -d tests ]; then {pytest_cmd}; fi", "echo 0 > /work/exit.txt", "exit 0"])
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=["data_migration", "rollback"], safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=900),
+                            services=dependency_services([db]) if db else [],
                             env={"QA_ENV": env.id, "QA_MIGRATIONS_DIR": mp.get("dir") or "migrations", "QA_CHANGED_MIGRATIONS": ",".join(changed), "QA_MIGRATION_TOOL": tool})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
