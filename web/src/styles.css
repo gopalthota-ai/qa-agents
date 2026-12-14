@@ -58,3 +58,8 @@ ol.bullets li { margin-bottom: 6px; }
 .plan + .plan { margin-top: 6px; }
 .form label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .form label input[type="checkbox"] { width: auto; margin: 0; }
+textarea.doc { width: 100%; box-sizing: border-box; margin: 8px 0; font-family: ui-monospace, monospace; font-size: 0.85rem; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.req { border-top: 1px solid var(--line); padding: 10px 0; }
+.req:first-child { border-top: 0; }
+.req p { margin: 4px 0 8px; }
+.rejected { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; font-size: 0.85rem; }

@@ -299,3 +299,34 @@ def product_strategy(ctx: AgentContext, facts_text: str, decisions_text: str, al
     out.summary = ctx.ground_text(out.summary) or out.summary
     out.focus = [f for f in out.focus if f.capability_ids][:8]
     return out
+
+
+class TraceRejectOut(BaseModel):
+    requirement_id: str
+    unrelated: list[str] = Field(default_factory=list)   # case ids, test ids or code ids that do not exercise the requirement
+    reason: str = ""
+
+
+class TraceReviewOut(BaseModel):
+    reviews: list[TraceRejectOut] = Field(default_factory=list)
+
+
+def trace_review(ctx: AgentContext, reqs: list, cases: list, tests: list[str]) -> dict[str, set[str]]:
+    """Auditor, semantic traceability: name links that do NOT exercise their requirement. It can only remove coverage, never add it."""
+    # semantic traceability is core to requirement analysis, not an optional second opinion: it runs at the reasoning tier
+    if not reqs or not ctx.allows("T3", "Auditor (traceability)"):
+        return {}
+    lines = []
+    for r in reqs[:30]:
+        linked = [f"{c.id}: {c.title[:90]}" for c in cases if r.id in c.trace.requirement_ids][:15]
+        code = [n for n in r.mapped_nodes][:8]
+        lines.append(f"{r.id}: {r.text[:300]}\n  cases: {linked}\n  code: {code}")
+    system = ("Role: Auditor. For each REQUIREMENT, list the linked cases, code ids or TESTS that do not actually exercise what the requirement "
+              "states (for example a billing-permission requirement linked to an AI-assistant test). Only list unrelated items; never add links. "
+              "When every link is related, return an empty list for that requirement.")
+    out = ctx.structured(Role.AUDITOR, TraceReviewOut, system,
+                         [("REQUIREMENTS AND LINKS:\n" + "\n".join(lines) + f"\nEXISTING TESTS SELECTED: {tests[:40]}", False)], what="trace_review")
+    if not out:
+        return {}
+    known = {c.id for c in cases} | set(tests) | {n for r in reqs for n in r.mapped_nodes}
+    return {r.requirement_id: {u for u in r.unrelated if u in known} for r in out.reviews}

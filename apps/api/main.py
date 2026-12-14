@@ -260,6 +260,41 @@ def make_strategy(product_id: str, body: StrategyIn, p: Annotated[Principal, Dep
     return jobs.submit(svc.workspace, "strategy", run, body.model_dump())
 
 
+# -- requirement analysis ---------------------------------------------------------------------------------
+class RequirementIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=10, max_length=200_000)     # Markdown or plain text
+    profile: str = "standard"
+    use_llm: bool = True
+
+
+@app.post("/api/v1/products/{product_id}/requirements", status_code=202)
+def analyze_requirements(product_id: str, body: RequirementIn, p: Annotated[Principal, Depends(writer)]) -> dict:
+    """Requirement document -> review, strategy, test plan, test cases traced to each requirement (semantic audit), regression."""
+    svc = svc_for(p)
+    _product(svc, product_id)
+    slug = re.sub(r"[^a-z0-9]+", "-", body.title.lower()).strip("-")[:60] or "requirements"
+    docs = svc.workspace / "products" / product_id / "requirements"
+    docs.mkdir(parents=True, exist_ok=True)
+    doc = docs / f"{slug}.md"
+    doc.write_text(body.text)
+
+    def run(log):
+        from qa_core.model_gateway import gateway_if_reachable
+        from qa_core.orchestration import run_feature_workflow, write_package
+
+        gw = gateway_if_reachable(body.use_llm)
+        log(f"analyzing requirements '{body.title}' · models: {'on' if gw else 'off (rules only)'}")
+        pkg = run_feature_workflow(svc, product_id, doc, profile=body.profile, gateway=gw, title=body.title)
+        write_package(pkg, svc.workspace / "products" / product_id / "packages")
+        status: dict[str, int] = {}
+        for t in pkg.traceability:
+            status[t.status] = status.get(t.status, 0) + 1
+        return {"package": pkg.run_id, "requirements": len(pkg.requirements), "coverage": status, "cases": len(pkg.test_cases), "audit": pkg.audit.verdict}
+
+    return jobs.submit(svc.workspace, "requirements", run, {"title": body.title, "profile": body.profile, "use_llm": body.use_llm})
+
+
 # -- change analysis ------------------------------------------------------------------------------------
 class ChangeIn(BaseModel):
     base: str = "HEAD~1"
@@ -295,7 +330,9 @@ def packages(product_id: str, p: Annotated[Principal, Depends(principal)]) -> li
     svc = svc_for(p)
     d = svc.workspace / "products" / product_id / "packages"
     return [{"run_id": x.get("run_id"), "title": (x.get("changeset") or {}).get("title"), "workflow": x.get("workflow"), "risk": (x.get("risk") or {}).get("level"),
-             "created_at": x.get("created_at"), "cases": len(x.get("test_cases") or []), "selected": len((x.get("regression") or {}).get("selected") or [])}
+             "created_at": x.get("created_at") or x.get("generated_at"), "cases": len(x.get("test_cases") or []),
+             "selected": len((x.get("regression") or {}).get("selected") or []), "requirements": len(x.get("requirements") or []),
+             "covered": sum(1 for t in x.get("traceability") or [] if t.get("status") == "COVERED")}
             for x in _json_files(d, "*.json")]
 
 

@@ -384,6 +384,22 @@ def bench_scenarios_cmd(folder: Path = Path("benchmarks/dev/scenarios"), profile
         raise typer.Exit(1)
 
 
+@bench_app.command("requirements")
+def bench_requirements(kit: Annotated[Path, typer.Option("--kit", help="folder with requirements/*.md and answer-key/*.yaml")],
+                       packages: Annotated[Path, typer.Option("--packages", help="folder with one sub-folder of package JSON per document")],
+                       out: Path | None = None) -> None:
+    """Score requirement analyses against answer keys: extraction, code mapping, false coverage, test types, boundaries, criteria, ambiguities."""
+    import json as _json
+
+    from benchmarks.requirements_eval import render, run
+
+    result = run(kit, packages)
+    console.print(render(result))
+    if out:
+        out.write_text(_json.dumps(result, indent=1))
+        console.print(f"written {out}")
+
+
 @bench_app.command("regression")
 def bench_regression_cmd(folder: Path = Path("benchmarks/dev/scenarios"), only: Annotated[list[str] | None, typer.Option("--only")] = None,
                          all_scenarios: Annotated[bool, typer.Option("--all", help="every change/patch scenario, not only those with seeded defects")] = False,
