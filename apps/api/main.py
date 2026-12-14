@@ -224,6 +224,42 @@ def assessment(product_id: str, p: Annotated[Principal, Depends(principal)]) -> 
     return {"assessment": json.loads(a.model_dump_json()), "markdown": render_markdown(a)}
 
 
+class StrategyIn(BaseModel):
+    use_llm: bool = True
+
+
+@app.get("/api/v1/products/{product_id}/strategy")
+def get_strategy(product_id: str, p: Annotated[Principal, Depends(principal)]) -> dict:
+    from qa_core.orchestration.product_strategy import load_strategy, render_strategy_markdown
+
+    svc = svc_for(p)
+    _product(svc, product_id)
+    st = load_strategy(svc, product_id)
+    if st is None:
+        raise HTTPException(404, "no test strategy yet: generate one")
+    latest = svc.latest(product_id)
+    return {"strategy": json.loads(st.model_dump_json()), "markdown": render_strategy_markdown(st), "current": st.snapshot_id == latest.id}
+
+
+@app.post("/api/v1/products/{product_id}/strategy", status_code=202)
+def make_strategy(product_id: str, body: StrategyIn, p: Annotated[Principal, Depends(writer)]) -> dict:
+    svc = svc_for(p)
+    _product(svc, product_id)
+
+    def run(log):
+        from qa_core.model_gateway import gateway_if_reachable
+        from qa_core.orchestration.product_strategy import build_product_strategy, save_strategy
+
+        gw = gateway_if_reachable(body.use_llm)
+        log(f"building the test strategy · models: {'on' if gw else 'off (rules only)'}")
+        st = build_product_strategy(svc, product_id, gateway=gw)
+        save_strategy(svc, st)
+        return {"product_id": product_id, "generated_by": st.generated_by, "must": sum(1 for a in st.areas if a.priority == "must"),
+                "priorities": len(st.focus)}
+
+    return jobs.submit(svc.workspace, "strategy", run, body.model_dump())
+
+
 # -- change analysis ------------------------------------------------------------------------------------
 class ChangeIn(BaseModel):
     base: str = "HEAD~1"

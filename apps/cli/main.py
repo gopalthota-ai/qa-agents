@@ -15,7 +15,7 @@ app = typer.Typer(help="qa-agents: local-first AI Quality Engineering platform",
 registry_app = typer.Typer(help="Quality Capability Registry")
 bench_app = typer.Typer(help="Benchmarks")
 kernel_app = typer.Typer(help="Execution Kernel")
-product_app = typer.Typer(help="Products: onboard, refresh, profile, assess")
+product_app = typer.Typer(help="Products: onboard, refresh, profile, assess, strategy")
 graph_app = typer.Typer(help="Knowledge graph: stats, query, impact, retrieval eval")
 change_app = typer.Typer(help="Change-driven quality planning (PRs, commit ranges, working tree)")
 feature_app = typer.Typer(help="Feature-driven quality planning (requirement documents)")
@@ -253,6 +253,29 @@ def product_assess(product: str, out: Path | None = None) -> None:
         console.print(f"written {out}")
     else:
         console.print(Markdown(md))
+
+
+@product_app.command("strategy")
+def product_strategy(product: str, no_llm: bool = False, out: Path | None = None) -> None:
+    """Whole-product test strategy: which kinds of testing the product needs, in priority order, and why."""
+    from rich.markdown import Markdown
+
+    from qa_core.orchestration.product_strategy import (
+        build_product_strategy,
+        render_strategy_markdown,
+        save_strategy,
+    )
+
+    svc = _svc()
+    st = build_product_strategy(svc, product, gateway=_gateway(no_llm))
+    path = save_strategy(svc, st)
+    md = render_strategy_markdown(st)
+    if out:
+        out.write_text(md)
+        console.print(f"written {out}")
+    else:
+        console.print(Markdown(md))
+    console.print(f"[dim]saved {path} · {st.generated_by}[/dim]")
 
 
 # -- graph ---------------------------------------------------------------------------------------

@@ -75,6 +75,34 @@ export function PackageView({ pid, run }: { pid: string; run: string }) {
         </div>
       </Card>
 
+      <Card title="Test strategy for this change">
+        <div className="cols">
+          <div>
+            <h3>Objectives</h3>
+            <Bullets items={p.strategy?.objectives || []} />
+            <h3>Done when</h3>
+            <Bullets items={p.strategy?.exit_criteria || []} />
+          </div>
+          <div>
+            <h3>Risks to watch</h3>
+            <Bullets items={(p.strategy?.risks || []).slice(0, 8)} />
+            <h3>Where to test</h3>
+            <Bullets items={p.strategy?.environments || []} />
+          </div>
+        </div>
+      </Card>
+
+      {(p.domain_plans || []).length > 0 && (
+        <Card title="Plans by area">
+          {(p.domain_plans || []).map((d: any) => (
+            <div key={d.domain} className="plan">
+              <h3>{String(d.domain).replaceAll("_", " ")} ({(d.items || []).length})</h3>
+              <Bullets items={(d.items || []).map((it: any) => <span><strong>{it.title}</strong>{it.detail ? `: ${String(it.detail).slice(0, 220)}` : ""}</span>)} />
+            </div>
+          ))}
+        </Card>
+      )}
+
       <Card title="What the analysis could not see">
         <Bullets items={(p.blind_spots || []).map((b: any) => b.detail || b.kind)} empty="Nothing reported." />
       </Card>
