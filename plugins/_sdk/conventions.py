@@ -148,7 +148,31 @@ def discover_pytest(repo: Path) -> PytestConventions:
                             tenant = m.group(1)
                         role = next((w for w in ROLE_WORDS if w in low), None) or next((w for w in ROLE_WORDS if m and w in m.group(0).split("@")[0]), None)
                         conv.identities.append(Identity(fixture=node.name, tenant=tenant, role=role))
+    if conv.app_import is None:
+        conv.app_import = find_asgi_app(repo)
     return conv
+
+
+def find_asgi_app(repo: Path) -> str | None:
+    """`from app.main import app` for the module-level FastAPI/Starlette app of a Python project (repo-relative import), the
+    shallowest match first; None when there is none."""
+    hits = []
+    for f in repo.rglob("*.py"):
+        rel = f.relative_to(repo)
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts) or "tests" in rel.parts or f.name.startswith("test_"):
+            continue
+        try:
+            src = f.read_text(errors="ignore")
+        except OSError:
+            continue
+        m = re.search(r"^(\w+)\s*(?::\s*\w+\s*)?=\s*(?:FastAPI|Starlette)\(", src, re.MULTILINE)
+        if m:
+            mod = ".".join(rel.with_suffix("").parts)
+            hits.append((len(rel.parts), mod, m.group(1)))
+    if not hits:
+        return None
+    _, mod, name = min(hits)
+    return f"from {mod.removesuffix('.__init__')} import {name}"
 
 
 @dataclass

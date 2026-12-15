@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import re
 import shlex
@@ -19,8 +20,9 @@ from plugins._sdk import (
     docker_available,
     ensure_image,
 )
-from plugins._sdk.conventions import PytestConventions, discover_pytest
+from plugins._sdk.conventions import Identity, PytestConventions, discover_pytest
 from plugins._sdk.shell import copy_tree
+from plugins._sdk.stubs import dependency_env, dependency_services
 from qa_core.schemas import (
     Environment,
     Evidence,
@@ -84,6 +86,10 @@ class PytestPlugin:
     # -- generation -------------------------------------------------------------------------------
     def generate(self, plan: dict[str, Any], conventions: dict[str, Any], mode: str) -> Bundle:
         conv = self.conv or discover_pytest(Path(plan["repo_root"]))
+        auth = ((plan.get("service_config") or {}).get("auth") or {})
+        if not conv.identities and auth.get("token"):
+            # no identity fixtures in the project, but the product configures a test-environment token: tests act as that user
+            conv = dataclasses.replace(conv, identities=[Identity(fixture=generator.TEST_USER_FIXTURE)])
         endpoints: list[dict[str, Any]] = plan.get("endpoints", [])
         by_id = {e["id"]: e for e in endpoints}
         sources: list[str] = []
@@ -154,7 +160,7 @@ class PytestPlugin:
     # -- execution --------------------------------------------------------------------------------
     def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
                   selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False,
-                  extra_env: dict[str, str] | None = None, **_: Any) -> ExecutionJob:
+                  extra_env: dict[str, str] | None = None, dependencies: list[dict[str, Any]] | None = None, **_: Any) -> ExecutionJob:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
@@ -166,17 +172,24 @@ class PytestPlugin:
         rel = (lambda t: t[len(proj) + 1:] if proj and t.startswith(proj + "/") else t)   # run from the project folder: its imports and pytest settings apply
         pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(rel(t)) for t in [*gen_files, *targets])}"
         workdir = f"/work/app/{proj}" if proj else "/work/app"
+        deps = list(dependencies or [])
+        has_db = any(d.get("kind") == "db" for d in deps)
+        # tests that reach the database need its schema: the project's own migrations, run against the job's throwaway database
+        project_dir = (repo_root / proj) if (repo_root and proj) else repo_root
+        migrate = "alembic upgrade head" if has_db and project_dir is not None and (project_dir / "alembic.ini").exists() else ""
         script = "set -o pipefail 2>/dev/null; " + " && ".join([
             copy_tree("/src", "/work/app"),
             "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
             f"cd {shlex.quote(workdir)}",
+            *([migrate] if migrate else []),
             pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code",
         ])
         caps = capability_ids or sorted({m["capability_id"] for m in bundle.tests.values()} | ({"regression"} if targets else set()))
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
-                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {})})
+                            services=dependency_services(deps),
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {}), **dependency_env(deps)})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)

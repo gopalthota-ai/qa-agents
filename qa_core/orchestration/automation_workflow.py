@@ -21,7 +21,7 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
-from plugins._sdk.sut import build_service, detect_service, from_config
+from plugins._sdk.sut import auth_env, build_service, detect_service, from_config
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
@@ -507,6 +507,12 @@ def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root
         kwargs["harness_only"] = harness_only
     if plugin.meta.id in PLAN_PLUGINS:
         kwargs["plan"] = plan
+    if plugin.meta.id == "pytest" and plan.get("service_config"):
+        # in-process tests see the same test-environment settings as the running service, and the configured test identity
+        sc = from_config(plan["service_config"])
+        svc_env = {k: str(v) for k, v in (plan["service_config"].get("env") or {}).items()}
+        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **(extra.get("extra_env") or {})}
+        kwargs["dependencies"] = plan.get("dependencies") or []
     job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
     if job.safety_class != SafetyClass.BENIGN and opts is not None and opts.approve_disruptive_by and approvals is not None:
         # one approval per run and safety class, with a TTL; recorded in the audit log by the environment registry
@@ -606,11 +612,50 @@ def _llm_author(ctx, digest_text, plan_p, bundle: Bundle, conventions, report):
         out = roles.automation_engineer(ctx, digest_text, c, None, conventions, "python", plan_p["known_paths"])
         if out is None:
             continue
-        path = out.path if out.path.endswith(".py") and ".." not in out.path else f"tests/qa_generated/test_llm_{re.sub(r'[^a-z0-9]+', '_', c['id'].lower())}.py"
-        bundle.files[path] = out.content
-        for m in re.finditer(r"^def (test\w+)", out.content, re.MULTILINE):
-            bundle.tests[f"{path}::{m.group(1)}"] = {"case_id": c["id"], "capability_id": c["capability_id"], "node_ids": c["node_ids"], "policy": False, "generated_by": "llm"}
+        path, content = _normalize_llm_test(out.path, out.content, c["id"], conventions)
+        bundle.files[path] = content
+        for name in _test_names(content):
+            bundle.tests[f"{path}::{name}"] = {"case_id": c["id"], "capability_id": c["capability_id"], "node_ids": c["node_ids"], "policy": False, "generated_by": "llm"}
         report.notes.append(f"llm authored {path} for {c['id']}")
+
+
+def _normalize_llm_test(path: str, content: str, case_id: str, conventions) -> tuple[str, str]:
+    """Model-written tests go under the project's generated-test folder, and imports are made relative to the Python project
+    root: a monorepo whose tests run from `backend/` imports `app.main`, not `backend.app.main`."""
+    conv = conventions if isinstance(conventions, dict) else getattr(conventions, "__dict__", {})
+    proj = str(conv.get("project_root") or "").strip("/")
+    test_root = str(conv.get("test_root") or "tests").strip("/")
+    name = path.rsplit("/", 1)[-1] if path.endswith(".py") and ".." not in path else ""
+    if not re.fullmatch(r"test_\w+\.py", name):
+        name = f"test_llm_{re.sub(r'[^a-z0-9]+', '_', case_id.lower())}.py"
+    new_path = f"{test_root}/qa_generated/{name}"
+    if proj:
+        pkg = re.escape(proj.replace("/", "."))
+        content = re.sub(rf"^(\s*)(from|import)\s+{pkg}\.", r"\1\2 ", content, flags=re.MULTILINE)
+    # httpx 0.28 removed AsyncClient(app=...): the supported form wraps the app in an ASGITransport
+    fixed = re.sub(r"AsyncClient\(\s*app\s*=\s*([\w.]+)", r"AsyncClient(transport=ASGITransport(app=\1)", content)
+    if fixed != content:
+        content = fixed if "ASGITransport" in re.sub(r"AsyncClient\(transport=ASGITransport", "", fixed) else "from httpx import ASGITransport\n" + fixed
+    return new_path, content
+
+
+def _test_names(content: str) -> list[str]:
+    """Module-level test functions and test methods of Test* classes, as pytest node-id suffixes."""
+    names, cls = [], None
+    for line in content.splitlines():
+        m = re.match(r"class (Test\w*)\b", line)
+        if m:
+            cls = m.group(1)
+            continue
+        if line and not line[0].isspace():
+            cls = None
+        m = re.match(r"(\s*)(?:async\s+)?def (test\w+)", line)
+        if m:
+            if not m.group(1):
+                names.append(m.group(2))
+            elif cls:
+                names.append(f"{cls}::{m.group(2)}")
+    return names
 
 
 def _propose_edits(edits: EditStore, pkg: QualityPackage, bundle: Bundle, pid: str, report: ExecutionReport, *, validation_ok: bool, results: list[ExecutionResult] | None = None):
