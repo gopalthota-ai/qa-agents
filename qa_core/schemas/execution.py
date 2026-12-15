@@ -67,6 +67,8 @@ class ServiceSpec(QAModel):
     writable: bool = False                   # most services run read-only with a tmpfs /tmp; databases need a writable layer
     source_mount: bool = False               # also mount the product source read-only at /src
     oneshot: bool = False                    # run to completion (exit 0) before the job starts, e.g. configure a proxy or migrate a database
+    user: str | None = None                  # start as this (unprivileged) user, e.g. "postgres": images that drop root themselves need it
+                                             # because every capability is dropped; the container never runs as root with privileges
 
 
 class SafetyEnvelope(QAModel):

@@ -31,6 +31,7 @@ class PytestConventions:
     app_import: str | None = None
     requirements: list[str] = field(default_factory=list)
     python: str = "3.12"
+    project_root: str = ""      # Python project folder inside the repo ("" = repo root); pytest runs from here
 
     def by_tenant(self) -> dict[str, list[Identity]]:
         out: dict[str, list[Identity]] = {}
@@ -78,7 +79,35 @@ def python_requirements(repo: Path) -> list[str]:
     return out
 
 
+PY_PROJECT_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+SKIP_DIRS = {".venv", "venv", "node_modules", ".git", ".tox", "dist", "build", "__pycache__"}
+
+
+def python_project_root(repo: Path) -> str:
+    """The Python project to test: the repo root when it is one; otherwise the sub-folder project holding the most tests
+    (a monorepo with `backend/pyproject.toml` and `frontend/`). Returns a repo-relative path ("" for the root)."""
+    if any((repo / f).exists() for f in PY_PROJECT_FILES):
+        return ""
+    best, best_n = "", 0
+    for f in repo.rglob("pyproject.toml"):
+        rel = f.parent.relative_to(repo)
+        if any(part in SKIP_DIRS for part in rel.parts) or len(rel.parts) > 3:
+            continue
+        n = sum(1 for t in f.parent.rglob("test_*.py") if not any(part in SKIP_DIRS for part in t.relative_to(f.parent).parts))
+        if n > best_n:
+            best, best_n = rel.as_posix(), n
+    return best
+
+
 def discover_pytest(repo: Path) -> PytestConventions:
+    proj = python_project_root(repo)
+    if proj:
+        conv = discover_pytest(repo / proj)
+        conv.project_root = proj
+        conv.test_root = f"{proj}/{conv.test_root}"
+        if conv.conftest:
+            conv.conftest = f"{proj}/{conv.conftest}"
+        return conv
     conv = PytestConventions(requirements=python_requirements(repo))
     pp = repo / "pyproject.toml"
     if pp.exists():
@@ -119,7 +148,31 @@ def discover_pytest(repo: Path) -> PytestConventions:
                             tenant = m.group(1)
                         role = next((w for w in ROLE_WORDS if w in low), None) or next((w for w in ROLE_WORDS if m and w in m.group(0).split("@")[0]), None)
                         conv.identities.append(Identity(fixture=node.name, tenant=tenant, role=role))
+    if conv.app_import is None:
+        conv.app_import = find_asgi_app(repo)
     return conv
+
+
+def find_asgi_app(repo: Path) -> str | None:
+    """`from app.main import app` for the module-level FastAPI/Starlette app of a Python project (repo-relative import), the
+    shallowest match first; None when there is none."""
+    hits = []
+    for f in repo.rglob("*.py"):
+        rel = f.relative_to(repo)
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts) or "tests" in rel.parts or f.name.startswith("test_"):
+            continue
+        try:
+            src = f.read_text(errors="ignore")
+        except OSError:
+            continue
+        m = re.search(r"^(\w+)\s*(?::\s*\w+\s*)?=\s*(?:FastAPI|Starlette)\(", src, re.MULTILINE)
+        if m:
+            mod = ".".join(rel.with_suffix("").parts)
+            hits.append((len(rel.parts), mod, m.group(1)))
+    if not hits:
+        return None
+    _, mod, name = min(hits)
+    return f"from {mod.removesuffix('.__init__')} import {name}"
 
 
 @dataclass

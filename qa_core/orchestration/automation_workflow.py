@@ -21,7 +21,7 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
-from plugins._sdk.sut import build_service, detect_service, from_config
+from plugins._sdk.sut import auth_env, build_service, detect_service, from_config
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
@@ -507,6 +507,12 @@ def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root
         kwargs["harness_only"] = harness_only
     if plugin.meta.id in PLAN_PLUGINS:
         kwargs["plan"] = plan
+    if plugin.meta.id == "pytest" and plan.get("service_config"):
+        # in-process tests see the same test-environment settings as the running service, and the configured test identity
+        sc = from_config(plan["service_config"])
+        svc_env = {k: str(v) for k, v in (plan["service_config"].get("env") or {}).items()}
+        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **(extra.get("extra_env") or {})}
+        kwargs["dependencies"] = plan.get("dependencies") or []
     job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
     if job.safety_class != SafetyClass.BENIGN and opts is not None and opts.approve_disruptive_by and approvals is not None:
         # one approval per run and safety class, with a TTL; recorded in the audit log by the environment registry
@@ -602,15 +608,110 @@ def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_
 def _llm_author(ctx, digest_text, plan_p, bundle: Bundle, conventions, report):
     """Cases that no template covered get one model-authored file each (validated like any other)."""
     untemplated = [c for c in plan_p["cases"] if not any(m.get("case_id") == c["id"] for m in bundle.tests.values())][:5]
+    conv = conventions if isinstance(conventions, dict) else getattr(conventions, "__dict__", {})
+    test_user = bool(((plan_p.get("service_config") or {}).get("auth") or {}).get("token"))
+    available = [conv.get("client_fixture") or "client", *[i["fixture"] if isinstance(i, dict) else i.fixture for i in conv.get("identities") or []],
+                 *(["qa_test_user"] if test_user and not conv.get("identities") else []), *(conv.get("fixtures") or [])]
+    hints = {**conv, "available_fixtures": sorted(set(available)),
+             "rules": "Use only the fixtures in available_fixtures; never invent fixtures. `client` is a requests-style test client on the app. "
+                      + ("Send `headers=qa_test_user` to act as the configured test user; omit headers only in a test about anonymous access." if test_user else "")}
     for c in untemplated:
-        out = roles.automation_engineer(ctx, digest_text, c, None, conventions, "python", plan_p["known_paths"])
+        out = roles.automation_engineer(ctx, digest_text, c, None, hints, "python", plan_p["known_paths"])
         if out is None:
             continue
-        path = out.path if out.path.endswith(".py") and ".." not in out.path else f"tests/qa_generated/test_llm_{re.sub(r'[^a-z0-9]+', '_', c['id'].lower())}.py"
-        bundle.files[path] = out.content
-        for m in re.finditer(r"^def (test\w+)", out.content, re.MULTILINE):
-            bundle.tests[f"{path}::{m.group(1)}"] = {"case_id": c["id"], "capability_id": c["capability_id"], "node_ids": c["node_ids"], "policy": False, "generated_by": "llm"}
+        path, content = _normalize_llm_test(out.path, out.content, c["id"], conventions)
+        bundle.files[path] = content
+        _ensure_harness(bundle, path, conventions, test_user=bool(((plan_p.get("service_config") or {}).get("auth") or {}).get("token")))
+        for name in _test_names(content):
+            bundle.tests[f"{path}::{name}"] = {"case_id": c["id"], "capability_id": c["capability_id"], "node_ids": c["node_ids"], "policy": False, "generated_by": "llm"}
         report.notes.append(f"llm authored {path} for {c['id']}")
+
+
+def _normalize_llm_test(path: str, content: str, case_id: str, conventions) -> tuple[str, str]:
+    """Model-written tests go under the project's generated-test folder, and imports are made relative to the Python project
+    root: a monorepo whose tests run from `backend/` imports `app.main`, not `backend.app.main`."""
+    conv = conventions if isinstance(conventions, dict) else getattr(conventions, "__dict__", {})
+    proj = str(conv.get("project_root") or "").strip("/")
+    test_root = str(conv.get("test_root") or "tests").strip("/")
+    name = path.rsplit("/", 1)[-1] if path.endswith(".py") and ".." not in path else ""
+    if not re.fullmatch(r"test_\w+\.py", name):
+        name = f"test_llm_{re.sub(r'[^a-z0-9]+', '_', case_id.lower())}.py"
+    new_path = f"{test_root}/qa_generated/{name}"
+    if proj:
+        pkg = re.escape(proj.replace("/", "."))
+        content = re.sub(rf"^(\s*)(from|import)\s+{pkg}\.", r"\1\2 ", content, flags=re.MULTILINE)
+    content = _with_test_identity(content)
+    # httpx 0.28 removed AsyncClient(app=...): the supported form wraps the app in an ASGITransport
+    fixed = re.sub(r"AsyncClient\(\s*app\s*=\s*([\w.]+)", r"AsyncClient(transport=ASGITransport(app=\1)", content)
+    if fixed != content:
+        content = fixed if "ASGITransport" in re.sub(r"AsyncClient\(transport=ASGITransport", "", fixed) else "from httpx import ASGITransport\n" + fixed
+    return new_path, content
+
+
+ANONYMOUS_TEST = re.compile(r"(unauth|anonym|no_token|without_(auth|token|login)|missing_(auth|token)|not_logged|logged_out|no_auth)", re.IGNORECASE)
+AUTH_HELPER = ('def _qa_auth_headers():\n    """The product\'s configured test identity (service.auth.token), set by qa-agents; empty when none is configured."""\n'
+               '    import os\n    value = os.environ.get("QA_AUTH_HEADER_VALUE")\n'
+               '    return {os.environ.get("QA_AUTH_HEADER_NAME", "Authorization"): value} if value else {}\n')
+
+
+def _with_test_identity(content: str) -> str:
+    """Clients a model-written test builds itself act as the configured test user, except in tests that are about being anonymous.
+    Clients that already set headers are left alone."""
+    out, fn, changed = [], "", False
+    for line in content.splitlines(keepends=True):
+        m = re.match(r"\s*(?:async\s+)?def (\w+)", line)
+        if m:
+            fn = m.group(1)
+        if fn.startswith("test") and not ANONYMOUS_TEST.search(fn) and "headers=" not in line:
+            new = re.sub(r"\b(TestClient\(\s*[\w.]+)\s*\)", r"\1, headers=_qa_auth_headers())", line)
+            new = re.sub(r"\b(AsyncClient\((?:[^()]|\([^()]*\))*?)\)", lambda mm: mm.group(1) + ", headers=_qa_auth_headers())", new) if "AsyncClient(" in new else new
+            changed = changed or new != line
+            line = new
+        out.append(line)
+    if not changed:
+        return content
+    text = "".join(out)
+    lines = text.splitlines(keepends=True)
+    first_def = next((i for i, ln in enumerate(lines) if re.match(r"(class |def |async def |@)", ln)), len(lines))
+    return "".join([*lines[:first_def], "\n" + AUTH_HELPER + "\n\n", *lines[first_def:]])
+
+
+def _ensure_harness(bundle: Bundle, path: str, conventions, *, test_user: bool = False) -> None:
+    """Model-written files share the generated folder's conftest (client, test user, unpooled async engines) even when no template
+    test made one."""
+    from plugins._sdk.conventions import Identity, PytestConventions
+    from plugins.pytest_plugin.generator import TEST_USER_FIXTURE, harness_conftest
+    conv = conventions if isinstance(conventions, dict) else getattr(conventions, "__dict__", {})
+    folder = path.rsplit("/", 1)[0]
+    if f"{folder}/conftest.py" in bundle.files:
+        return
+    idents = [Identity(**i) if isinstance(i, dict) else i for i in (conv.get("identities") or [])]
+    if test_user and not idents:
+        idents = [Identity(fixture=TEST_USER_FIXTURE)]
+    harness = harness_conftest(PytestConventions(requirements=list(conv.get("requirements") or []), app_import=conv.get("app_import"),
+                                                 client_fixture=conv.get("client_fixture"), identities=idents))
+    if harness:
+        bundle.files[f"{folder}/conftest.py"] = harness
+        bundle.files.setdefault(f"{folder}/__init__.py", "")
+
+
+def _test_names(content: str) -> list[str]:
+    """Module-level test functions and test methods of Test* classes, as pytest node-id suffixes."""
+    names, cls = [], None
+    for line in content.splitlines():
+        m = re.match(r"class (Test\w*)\b", line)
+        if m:
+            cls = m.group(1)
+            continue
+        if line and not line[0].isspace():
+            cls = None
+        m = re.match(r"(\s*)(?:async\s+)?def (test\w+)", line)
+        if m:
+            if not m.group(1):
+                names.append(m.group(2))
+            elif cls:
+                names.append(f"{cls}::{m.group(2)}")
+    return names
 
 
 def _propose_edits(edits: EditStore, pkg: QualityPackage, bundle: Bundle, pid: str, report: ExecutionReport, *, validation_ok: bool, results: list[ExecutionResult] | None = None):

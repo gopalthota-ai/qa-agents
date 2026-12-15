@@ -17,6 +17,7 @@ from plugins._sdk import (
     docker_available,
     ensure_image,
 )
+from plugins._sdk.stubs import dependency_env, dependency_services
 from plugins._sdk.sut import auth_env, from_config, login_shell
 from qa_core.schemas import (
     Environment,
@@ -87,20 +88,31 @@ class SchemathesisPlugin:
         if spec is None:
             raise RuntimeError("schemathesis needs the product running as a sandbox service (`qa product service <id> --detect`)")
         sc = from_config(service.get("config") or {})
+        deps = plan.get("dependencies") or []
+        spec = spec.model_copy(update={"env": {**spec.env, **dependency_env(deps)}})   # database, model and other dependencies start with it
         base = f"http://{spec.name}:{spec.port}"
         schema = f"{base}{sc.openapi_path or '/openapi.json'}"
         max_examples = int((plan.get("security_config") or {}).get("fuzz_examples", 25))
+        skip = "logout|revoke|refresh|rotate|reset|password|destroy|purge"
+        fuzz = (f"schemathesis run {schema} --experimental=openapi-3.1 --exclude-path-regex \"($skip)\" "
+                f"--checks all --hypothesis-max-examples {max_examples} --hypothesis-deadline 5000 --request-timeout 10000 "
+                "--junit-xml /work/schemathesis-junit.xml --show-trace --max-failures 50 "
+                '${QA_AUTH_HEADER_VALUE:+-H "${QA_AUTH_HEADER_NAME:-Authorization}: $QA_AUTH_HEADER_VALUE"} '
+                "> /work/schemathesis.log 2>&1")
+        # killed part-way (an operation whose input makes the response grow without bound exhausts memory): keep that run's log, which
+        # names the operation, and fuzz once more without it so every other operation still gets a full report
         script = " && ".join([
             login_shell("python3"),
-            (f"schemathesis run {schema} --experimental=openapi-3.1 --exclude-path-regex '(logout|revoke|refresh|rotate|reset|password|destroy|purge)' "
-             f"--checks all --hypothesis-max-examples {max_examples} --hypothesis-deadline 5000 --request-timeout 10000 "
-             "--junit-xml /work/schemathesis-junit.xml --show-trace --max-failures 50 "
-             '${QA_AUTH_HEADER_VALUE:+-H "${QA_AUTH_HEADER_NAME:-Authorization}: $QA_AUTH_HEADER_VALUE"} '
-             "> /work/schemathesis.log 2>&1; code=$?; echo $code > /work/exit.txt; exit 0"),
+            (f"skip='{skip}'; {fuzz}; code=$?; "
+             "killed=$(grep -E '^(GET|POST|PUT|PATCH|DELETE) [^ ]+ Killed' /work/schemathesis.log | tail -1 | cut -d' ' -f2); "
+             'if [ -n "$killed" ]; then cp /work/schemathesis.log /work/schemathesis-killed.log; '
+             f'skip="$skip|^$killed\\$"; {fuzz}; code=$?; fi; '
+             "echo $code > /work/exit.txt; exit 0"),
         ])
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=["contract", "fuzz"], safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, inputs={f"generated/{p}": c for p, c in bundle.files.items()}, command=["sh", "-c", script],
-                            services=[spec], quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=900), env={"QA_BASE_URL": base, "QA_ENV": env.id, **auth_env(sc)})
+                            services=[*dependency_services(deps), spec], quota=ResourceQuota(cpus=1.0, memory_mb=2048, timeout_s=900),
+                            env={"QA_BASE_URL": base, "QA_ENV": env.id, **auth_env(sc)})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         junit = next((e for e in evidence if e.labels.get("file") == "schemathesis-junit.xml"), None)
@@ -119,6 +131,15 @@ class SchemathesisPlugin:
             detail = re.sub(r"[ \t]+", " ", " | ".join(m.split("Reproduce with:")[0].strip() for m in msgs))[:900] or re.sub(r"\s+", " ", _unescape(re.sub(r"<[^>]+>", " ", body)))[:700]
             out.append(ExecutionResult(job_id=job.id, test_id=f"contract:schemathesis::{name}", status=StepStatus.FAIL if failed else StepStatus.PASS,
                                        message=detail if failed else "all checks passed", evidence_ids=[junit.id]))
+        if not out:
+            out = _from_progress(job, log, [e.id for e in evidence])
+            n_fail = sum(r.status != StepStatus.PASS for r in out)
+        killed_log = next((read(e).decode(errors="replace") for e in evidence if e.labels.get("file") == "schemathesis-killed.log"), "")
+        seen = {r.test_id for r in out}
+        for r in _from_progress(job, killed_log, [e.id for e in evidence]):
+            if "killed while testing" in r.message and r.test_id not in seen:
+                out.append(r)
+                n_fail += 1
         total = len(out)
         out.append(ExecutionResult(job_id=job.id, test_id="contract:schemathesis::session", status=StepStatus.PASS if total and not n_fail else (StepStatus.FAIL if n_fail else StepStatus.ERROR),
                                    message=f"{total} operations fuzzed, {n_fail} with failures" if total else f"no operations tested: {log[-600:]}", evidence_ids=[junit.id]))
@@ -133,3 +154,24 @@ class SchemathesisPlugin:
 
 def _unescape(s: str) -> str:
     return s.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&#10;", "\n")
+
+
+PROGRESS = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) ([.FEXS]+|Killed)\s*(?:\[\s*\d+%\])?\s*$", re.MULTILINE)
+
+
+def _from_progress(job: ExecutionJob, log: str, evidence_ids: list[str]) -> list[ExecutionResult]:
+    """When the run ends before its report is written (killed), the progress lines still say which operations passed, which failed,
+    and which one was running when it was killed: an input there may make the service or its response grow without bound."""
+    out = []
+    for m in PROGRESS.finditer(log):
+        op, marks = f"{m.group(1)} {m.group(2)}", m.group(3)
+        if marks == "Killed":
+            out.append(ExecutionResult(job_id=job.id, test_id=f"contract:schemathesis::{op}", status=StepStatus.FAIL, evidence_ids=evidence_ids,
+                                       message=("the fuzzing run was killed while testing this operation (memory or another hard limit): an input may make "
+                                                "the service or its response grow without bound; check limits on its parameters")))
+        elif set(marks) <= {"."}:
+            out.append(ExecutionResult(job_id=job.id, test_id=f"contract:schemathesis::{op}", status=StepStatus.PASS, message="all checks passed", evidence_ids=evidence_ids))
+        elif "S" not in marks:
+            out.append(ExecutionResult(job_id=job.id, test_id=f"contract:schemathesis::{op}", status=StepStatus.FAIL, evidence_ids=evidence_ids,
+                                       message="failed a check (details were lost: the run was killed before its report was written; rerun this operation)"))
+    return out

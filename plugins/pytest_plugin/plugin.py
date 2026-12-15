@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import re
 import shlex
@@ -19,8 +20,9 @@ from plugins._sdk import (
     docker_available,
     ensure_image,
 )
-from plugins._sdk.conventions import PytestConventions, discover_pytest
+from plugins._sdk.conventions import Identity, PytestConventions, discover_pytest
 from plugins._sdk.shell import copy_tree
+from plugins._sdk.stubs import dependency_env, dependency_services
 from qa_core.schemas import (
     Environment,
     Evidence,
@@ -84,6 +86,10 @@ class PytestPlugin:
     # -- generation -------------------------------------------------------------------------------
     def generate(self, plan: dict[str, Any], conventions: dict[str, Any], mode: str) -> Bundle:
         conv = self.conv or discover_pytest(Path(plan["repo_root"]))
+        auth = ((plan.get("service_config") or {}).get("auth") or {})
+        if not conv.identities and auth.get("token"):
+            # no identity fixtures in the project, but the product configures a test-environment token: tests act as that user
+            conv = dataclasses.replace(conv, identities=[Identity(fixture=generator.TEST_USER_FIXTURE)])
         endpoints: list[dict[str, Any]] = plan.get("endpoints", [])
         by_id = {e["id"]: e for e in endpoints}
         sources: list[str] = []
@@ -112,6 +118,9 @@ class PytestPlugin:
         if sources:
             files[f"{conv.test_root}/{GENERATED_DIR}/__init__.py"] = ""
             files[f"{conv.test_root}/{GENERATED_DIR}/test_generated.py"] = generator.render_file(sources, conv, needs_pytest)
+            harness = generator.harness_conftest(conv)
+            if harness:
+                files[f"{conv.test_root}/{GENERATED_DIR}/conftest.py"] = harness
         if plan.get("tenancy_matrix"):
             # the whole product's scoped surface x identity classes, not only the impacted endpoints
             matrix = [t for t in generator.gen_tenancy_matrix(endpoints, conv) if t[0] not in seen_fn]
@@ -154,26 +163,36 @@ class PytestPlugin:
     # -- execution --------------------------------------------------------------------------------
     def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
                   selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False,
-                  extra_env: dict[str, str] | None = None, **_: Any) -> ExecutionJob:
+                  extra_env: dict[str, str] | None = None, dependencies: list[dict[str, Any]] | None = None, **_: Any) -> ExecutionJob:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
-        gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p]
+        gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p and not p.endswith("conftest.py")]
         args = ["-q", "-p", "no:cacheprovider", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
         if collect_only:
             args.append("--collect-only")
-        pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(t) for t in [*gen_files, *targets])}"
+        proj = (self.conv.project_root if self.conv else "").strip("/")
+        rel = (lambda t: t[len(proj) + 1:] if proj and t.startswith(proj + "/") else t)   # run from the project folder: its imports and pytest settings apply
+        pytest_cmd = f"python -m pytest {' '.join(shlex.quote(a) for a in args)} {' '.join(shlex.quote(rel(t)) for t in [*gen_files, *targets])}"
+        workdir = f"/work/app/{proj}" if proj else "/work/app"
+        deps = list(dependencies or [])
+        has_db = any(d.get("kind") == "db" for d in deps)
+        # tests that reach the database need its schema: the project's own migrations, run against the job's throwaway database
+        project_dir = (repo_root / proj) if (repo_root and proj) else repo_root
+        migrate = "alembic upgrade head" if has_db and project_dir is not None and (project_dir / "alembic.ini").exists() else ""
         script = "set -o pipefail 2>/dev/null; " + " && ".join([
             copy_tree("/src", "/work/app"),
             "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
-            "cd /work/app",
+            f"cd {shlex.quote(workdir)}",
+            *([migrate] if migrate else []),
             pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code",
         ])
         caps = capability_ids or sorted({m["capability_id"] for m in bundle.tests.values()} | ({"regression"} if targets else set()))
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
-                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", **(extra_env or {})})
+                            services=dependency_services(deps),
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {}), **dependency_env(deps)})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)
@@ -191,11 +210,16 @@ class PytestPlugin:
                 ph = t.get(phase) or {}
                 if ph.get("outcome") in ("failed", "error"):
                     crash = ph.get("crash") or {}
-                    msg = (crash.get("message") or "") + "\n" + str(ph.get("longrepr") or "")
+                    longrepr = str(ph.get("longrepr") or "")
+                    # setup errors (a missing fixture) have no crash summary: the first "E " line of the report is the message
+                    head = crash.get("message") or next((ln[1:].strip() for ln in longrepr.splitlines() if ln.startswith("E ")), "")
+                    msg = (head + "\n" + longrepr).strip()
                     break
             if outcome == StepStatus.SKIPPED and not msg:
                 msg = str((t.get("setup") or {}).get("longrepr") or "")
-            out.append(ExecutionResult(job_id=job.id, test_id=f"test:{t['nodeid']}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
+            proj = (self.conv.project_root if self.conv else "").strip("/")
+            nodeid = f"{proj}/{t['nodeid']}" if proj and not t["nodeid"].startswith(proj + "/") else t["nodeid"]   # repo-relative, like the graph
+            out.append(ExecutionResult(job_id=job.id, test_id=f"test:{nodeid}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
                                        message=re.sub(r"\x1b\[[0-9;]*m", "", msg)[-4000:], evidence_ids=[report.id]))
         if not out:
             out.append(ExecutionResult(job_id=job.id, test_id="pytest:session", status=StepStatus.ERROR, message="no tests collected", evidence_ids=[report.id]))

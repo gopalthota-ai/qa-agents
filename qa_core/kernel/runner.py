@@ -138,6 +138,10 @@ class DockerRunner:
                    "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "-e", "HOME=/tmp"]
             if not svc.writable:
                 cmd += ["--read-only", "--tmpfs", "/tmp:rw,size=512m"]
+            if svc.user:
+                if svc.user in ("root", "0") or svc.user.startswith("0:"):
+                    raise ValueError(f"service {svc.name}: running as root is not allowed")
+                cmd += ["--user", svc.user]
             if svc.source_mount and src:
                 cmd += ["-v", f"{src}:/src:ro"]
             for k, v in svc.env.items():
@@ -167,10 +171,20 @@ class DockerRunner:
         """Health probe from inside the network (the host cannot reach an internal network). Uses the service's own image when it
         ships wget/curl/python, else a throwaway alpine."""
         url = f"http://{svc.name}:{svc.port}{path or svc.health_path or '/'}"
+        if not (path or svc.health_path):
+            # no health path (a database, a broker): ready when the port accepts connections, which an HTTP GET cannot tell
+            host, port = svc.name, svc.port
+            script = (f"if command -v nc >/dev/null; then nc -z -w {timeout_s} {host} {port}; "
+                      f"elif command -v python3 >/dev/null; then python3 -c 'import socket; socket.create_connection((\"{host}\", {port}), timeout={timeout_s})'; "
+                      f"else exit 90; fi")
+            return self._probe_with(job, svc, script, timeout_s)
         script = (f"if command -v wget >/dev/null; then wget -q -T {timeout_s} -O /dev/null {url}; "
                   f"elif command -v curl >/dev/null; then curl -fsS -m {timeout_s} -o /dev/null {url}; "
                   f"elif command -v python3 >/dev/null; then python3 -c 'import urllib.request,sys; urllib.request.urlopen(\"{url}\", timeout={timeout_s})'; "
                   f"else exit 90; fi")
+        return self._probe_with(job, svc, script, timeout_s)
+
+    def _probe_with(self, job: ExecutionJob, svc: ServiceSpec, script: str, timeout_s: int) -> bool:
         for image in (svc.image, PROBE_IMAGE):
             r = subprocess.run(["docker", "run", "--rm", "--network", self._network_name(job), "--entrypoint", "sh", image, "-c", script],
                                capture_output=True, check=False, timeout=timeout_s + 20)
