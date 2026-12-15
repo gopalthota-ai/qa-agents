@@ -355,6 +355,17 @@ def package_md(product_id: str, run_id: str, p: Annotated[Principal, Depends(pri
     return _package_path(svc_for(p), product_id, run_id, "md").read_text()
 
 
+@app.get("/api/v1/products/{product_id}/packages/{run_id}/test-strategy", response_class=PlainTextResponse)
+def package_test_strategy(product_id: str, run_id: str, p: Annotated[Principal, Depends(principal)]) -> str:
+    """The test strategy of a requirements (PRD) analysis, as a Markdown document to share."""
+    from qa_core.orchestration.package import render_prd_strategy
+    from qa_core.schemas.planning import QualityPackage
+    pkg = QualityPackage.model_validate_json(_package_path(svc_for(p), product_id, run_id, "json").read_text())
+    if pkg.prd_strategy is None:
+        raise HTTPException(404, "this analysis has no requirements-based test strategy (only requirement documents get one)")
+    return render_prd_strategy(pkg)
+
+
 # -- automation and executions -----------------------------------------------------------------------------
 class AutomateIn(BaseModel):
     package: str
