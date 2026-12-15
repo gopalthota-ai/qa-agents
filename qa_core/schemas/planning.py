@@ -3,7 +3,7 @@ decisions, audit verdicts and the quality package that bundles them."""
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -133,6 +133,24 @@ class Requirement(QAModel):
     ambiguities: list[str] = Field(default_factory=list)
     testable: bool = True
     mapped_nodes: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)          # authorization, tenant_isolation, performance, limit, failure...
+    questions: list[str] = Field(default_factory=list)     # what a tester would ask the author before testing
+
+
+class TraceLink(QAModel):
+    target: str                                            # a test case id, an existing test id or a code node id
+    kind: Literal["case", "test", "code"]
+    verdict: Literal["RELEVANT", "WEAK", "UNRELATED"]
+    reason: str = ""
+    judged_by: Literal["rules", "model"] = "rules"
+
+
+class RequirementTrace(QAModel):
+    """Semantic audit of one requirement: only RELEVANT case links count as coverage."""
+    requirement_id: str
+    status: Literal["COVERED", "PARTIAL", "NOT_COVERED", "UNTESTABLE"]
+    links: list[TraceLink] = Field(default_factory=list)
+    note: str = ""
 
 
 class TestCase(QAModel):
@@ -273,6 +291,8 @@ class QualityPackage(QAModel):
     applicability: ApplicabilityMatrix
     strategy: Strategy
     requirements: list[Requirement] = Field(default_factory=list)
+    requirement_review: dict[str, Any] = Field(default_factory=dict)   # document-level questions and gaps
+    traceability: list[RequirementTrace] = Field(default_factory=list)
     test_cases: list[TestCase] = Field(default_factory=list)
     coverage_matrix: dict[str, Any] = Field(default_factory=dict)
     domain_plans: list[DomainPlan] = Field(default_factory=list)

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { post } from "../api";
 import { Badge, Bullets, Card, ErrorLine, JobRunner, Table, nice, short, useApi } from "../ui";
 
-const TABS = ["overview", "changes", "executions", "releases", "defects", "patches"];
+const TABS = ["overview", "requirements", "changes", "executions", "releases", "defects", "patches"];
 
 export function Product({ pid, tab, canWrite }: { pid: string; tab: string; canWrite: boolean }) {
   return (
@@ -16,6 +16,7 @@ export function Product({ pid, tab, canWrite }: { pid: string; tab: string; canW
         ))}
       </div>
       {tab === "overview" && <Overview pid={pid} />}
+      {tab === "requirements" && <Requirements pid={pid} canWrite={canWrite} />}
       {tab === "changes" && <Changes pid={pid} canWrite={canWrite} />}
       {tab === "executions" && <Executions pid={pid} />}
       {tab === "releases" && <Releases pid={pid} canWrite={canWrite} />}
@@ -139,6 +140,48 @@ function Strategy({ pid }: { pid: string }) {
   );
 }
 
+function Requirements({ pid, canWrite }: { pid: string; canWrite: boolean }) {
+  const { data, reload } = useApi<any[]>(`/products/${pid}/packages`);
+  const [f, setF] = useState({ title: "", text: "", profile: "standard", use_llm: true });
+  const onFile = async (file?: File) => {
+    if (!file) return;
+    const text = await file.text();
+    setF((x) => ({ ...x, text, title: x.title || file.name.replace(/\.(md|markdown|txt)$/i, "") }));
+  };
+  const rows = (data || []).filter((p) => p.workflow === "feature");
+  return (
+    <>
+      {canWrite && (
+        <Card title="Analyze a requirement">
+          <p className="muted">Paste a requirement or specification, or choose a Markdown or text file. You get a requirement review, a test strategy and plan,
+            test cases traced to each requirement, and which existing tests to run.</p>
+          <div className="form">
+            <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="title, e.g. Invoice export" />
+            <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" onChange={(e) => onFile(e.target.files?.[0])} />
+            <select value={f.profile} onChange={(e) => setF({ ...f, profile: e.target.value })}>
+              {["quick", "standard", "deep"].map((p) => <option key={p}>{p}</option>)}
+            </select>
+            <label title="Use the configured AI models when reachable; otherwise rules only">
+              <input type="checkbox" checked={f.use_llm} onChange={(e) => setF({ ...f, use_llm: e.target.checked })} /> Use AI models
+            </label>
+          </div>
+          <textarea className="doc" rows={12} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}
+            placeholder={"PL-1. A user must not be able to create more projects than their plan allows...\nPL-2. ..."} />
+          <JobRunner label="Analyze requirement" start={() => post(`/products/${pid}/requirements`, f)} onDone={reload} />
+        </Card>
+      )}
+      <Card title="Requirement analyses">
+        <Table
+          cols={["Analysis", "Title", "Requirements", "Covered", "Cases", "Created"]}
+          rows={rows.map((p) => [<a href={`#/p/${pid}/packages/${p.run_id}`}>{p.run_id}</a>, p.title, p.requirements, `${p.covered} of ${p.requirements}`, p.cases,
+            short(p.created_at, 16).replace("T", " ")])}
+          empty="No requirement analyses yet."
+        />
+      </Card>
+    </>
+  );
+}
+
 function Changes({ pid, canWrite }: { pid: string; canWrite: boolean }) {
   const { data, reload } = useApi<any[]>(`/products/${pid}/packages`);
   const [f, setF] = useState({ base: "HEAD~1", head: "HEAD", title: "", profile: "quick", use_llm: true });
@@ -163,7 +206,7 @@ function Changes({ pid, canWrite }: { pid: string; canWrite: boolean }) {
       <Card title="Quality packages">
         <Table
           cols={["Package", "Title", "Workflow", "Risk", "Cases", "Regression selected", "Created"]}
-          rows={(data || []).map((p) => [<a href={`#/p/${pid}/packages/${p.run_id}`}>{p.run_id}</a>, p.title, p.workflow, <Badge v={p.risk} />, p.cases, p.selected, short(p.created_at, 19)])}
+          rows={(data || []).filter((p) => p.workflow !== "feature").map((p) => [<a href={`#/p/${pid}/packages/${p.run_id}`}>{p.run_id}</a>, p.title, p.workflow, <Badge v={p.risk} />, p.cases, p.selected, short(p.created_at, 19)])}
         />
       </Card>
     </>

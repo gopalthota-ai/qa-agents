@@ -49,7 +49,9 @@ export function PackageView({ pid, run }: { pid: string; run: string }) {
       <h1>{p.changeset?.title || run}</h1>
       <p className="muted"><a href={`#/p/${pid}/changes`}>← {pid}</a> · {p.workflow} analysis · {(p.generated_at || "").slice(0, 16).replace("T", " ")}</p>
 
-      <Card title="In short">
+      {p.workflow === "feature" && <RequirementSections p={p} />}
+
+      <Card title={p.workflow === "feature" ? "Risk and impact" : "In short"}>
         <p className="lead">Risk <Badge v={p.risk?.level} /> {p.strategy?.summary || ""}</p>
         <div className="cols">
           <div>
@@ -143,6 +145,89 @@ export function PackageView({ pid, run }: { pid: string; run: string }) {
           cols={["What", "Kind", "Change"]}
           rows={(p.changeset?.symbols || []).filter((s: any) => !String(s.path || "").includes("/tests/")).slice(0, 60).map((s: any) => [nice(s.node_id), s.node_type, s.kind])}
         />
+      </Card>
+    </>
+  );
+}
+
+
+const COVER_TEXT: Record<string, string> = {
+  COVERED: "covered", PARTIAL: "weakly covered", NOT_COVERED: "not covered", UNTESTABLE: "not testable yet",
+};
+
+function RequirementSections({ p }: { p: any }) {
+  const reqs: any[] = p.requirements || [];
+  const traces: Record<string, any> = Object.fromEntries((p.traceability || []).map((t: any) => [t.requirement_id, t]));
+  const cases: Record<string, any> = Object.fromEntries((p.test_cases || []).map((c: any) => [c.id, c]));
+  const counts: Record<string, number> = {};
+  for (const t of p.traceability || []) counts[t.status] = (counts[t.status] || 0) + 1;
+  const questions: string[] = [...(p.requirement_review?.questions || []), ...reqs.flatMap((r) => (r.questions || []).map((q: string) => `${r.id}: ${q}`))];
+  const byCap: Record<string, number> = {};
+  for (const c of p.test_cases || []) if ((c.trace?.requirement_ids || []).length) byCap[c.capability_id] = (byCap[c.capability_id] || 0) + 1;
+  const s = p.strategy || {};
+  return (
+    <>
+      <Card title="Requirements at a glance">
+        <p className="lead">
+          {reqs.length} requirements · {counts.COVERED || 0} covered by relevant tests
+          {counts.PARTIAL ? ` · ${counts.PARTIAL} weakly covered` : ""}{counts.NOT_COVERED ? ` · ${counts.NOT_COVERED} not covered` : ""}
+          {counts.UNTESTABLE ? ` · ${counts.UNTESTABLE} not testable as written` : ""} · {questions.length} questions for the author · audit <Badge v={p.audit?.verdict} />
+        </p>
+      </Card>
+
+      <Card title="Requirement review">
+        {reqs.map((r) => (
+          <div key={r.id} className="req">
+            <h3>{r.id} · {String(r.kind).replaceAll("_", " ")} {r.testable === false && <span className="badge warn">not testable as written</span>}</h3>
+            <p>{r.text}</p>
+            <div className="cols">
+              <div><strong>Acceptance criteria</strong><Bullets items={r.acceptance || []} /></div>
+              <div><strong>Questions for the author</strong><Bullets items={[...(r.ambiguities || []).map((a: string) => `Ambiguous: ${a}`), ...(r.questions || [])]} empty="None." /></div>
+            </div>
+          </div>
+        ))}
+        {(p.requirement_review?.questions || []).length > 0 && (<><h3>About the whole document</h3><Bullets items={p.requirement_review.questions} /></>)}
+      </Card>
+
+      <Card title="Traceability (semantic audit)">
+        <p className="muted">Every link from a requirement to a test case, an existing test or code is checked for relevance. Only relevant test cases count as
+          coverage; unrelated links are removed and listed so you can see what was rejected.</p>
+        <Table
+          cols={["Requirement", "Coverage", "Test cases", "Existing tests", "Code", "Rejected links"]}
+          rows={reqs.map((r) => {
+            const t = traces[r.id] || { links: [], status: "NOT_COVERED" };
+            const rel = (k: string, v = "RELEVANT") => t.links.filter((l: any) => l.kind === k && l.verdict === v);
+            return [
+              <span title={r.text}>{r.id}</span>,
+              <span><Badge v={t.status} /> {COVER_TEXT[t.status]}</span>,
+              rel("case").map((l: any) => <div key={l.target} title={cases[l.target]?.title}>{l.target}: {String(cases[l.target]?.title || "").replace(`${r.id}: `, "").slice(0, 60)}</div>),
+              [...rel("test"), ...rel("test", "WEAK")].map((l: any) => <div key={l.target} className={l.verdict === "WEAK" ? "muted" : ""} title={l.reason}>{nice(l.target)}{l.verdict === "WEAK" ? " (weak)" : ""}</div>),
+              t.links.filter((l: any) => l.kind === "code").slice(0, 4).map((l: any) => <div key={l.target}>{nice(l.target)}</div>),
+              t.links.filter((l: any) => l.verdict === "UNRELATED").map((l: any) => <div key={l.target} className="rejected" title={l.reason}>{nice(cases[l.target]?.title || l.target)} — {l.reason}</div>),
+            ];
+          })}
+        />
+      </Card>
+
+      <Card title="Test plan">
+        <div className="cols">
+          <div>
+            <h3>Scope</h3>
+            <Bullets items={[`In: ${reqs.map((r) => r.id).join(", ")}`, ...(s.out_of_scope || []).map((x: string) => `Out: ${x}`)]} />
+            <h3>Approach</h3>
+            <Bullets items={Object.entries(byCap).sort((a, b) => b[1] - a[1]).map(([cap, n]) => `${cap.replaceAll("_", " ")}: ${n} case${n === 1 ? "" : "s"}`)} />
+            <h3>Entry criteria</h3>
+            <Bullets items={[...(s.entry_criteria || []), ...(questions.length ? [`${questions.length} open questions answered by the author`] : [])]} empty="Build deployed to a test environment." />
+          </div>
+          <div>
+            <h3>Environments</h3>
+            <Bullets items={s.environments || []} />
+            <h3>Exit criteria</h3>
+            <Bullets items={["Every testable requirement covered by relevant passing tests", ...(s.exit_criteria || []).slice(0, 5)]} />
+            <h3>Risks</h3>
+            <Bullets items={(s.risks || []).slice(0, 6)} />
+          </div>
+        </div>
       </Card>
     </>
   );

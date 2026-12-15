@@ -21,6 +21,7 @@ from intelligence.graph.model import NodeType
 from intelligence.impact import ImpactResult, impact
 from intelligence.retrieval import Retriever
 from intelligence.service import IntelligenceService
+from qa_core import requirements as req_mod
 from qa_core.applicability import ApplicabilityEngine, derive_facts, load_applicability_policy
 from qa_core.cohorts import CohortEngine, load_cohorts
 from qa_core.kernel.evidence import EvidenceStore
@@ -29,7 +30,7 @@ from qa_core.profiles import ExecutionProfile, get_profile
 from qa_core.registry import load_registry
 from qa_core.regression import plan_regression
 from qa_core.risk import assess_risk
-from qa_core.schemas import Classification, Trace
+from qa_core.schemas import Classification
 from qa_core.schemas.planning import AuditVerdict, Budget, ChangeSet, QualityPackage, Requirement, TestCase
 
 REQ_SENTENCE = re.compile(r"[^.\n]*\b(shall|must|should|needs? to|required|will|only|never|always|within \d|at least|at most)\b[^.\n]*[.\n]", re.IGNORECASE)
@@ -64,6 +65,9 @@ class _S(TypedDict, total=False):
     registry: Any
     ai_review: Any
     target_versions: list[str]
+    requirement_review: dict
+    traceability: list
+    trace_findings: list[str]
 
 
 def _n_impact(s: _S) -> dict:
@@ -121,18 +125,33 @@ def _n_strategy(s: _S) -> dict:
 def _n_functional(s: _S) -> dict:
     cases = templates.functional_cases_template(s["svc"].store, s["snap"], s["changeset"], s["impact"], s["matrix"], s["cohorts"])
     reqs = s.get("requirements", [])
-    # requirement-driven template cases: one per mapped requirement
-    for i, r in enumerate(reqs, len(cases) + 1):
-        cases.append(TestCase(id=f"TC-{i:03d}", title=f"{r.id}: {r.text[:100]}", capability_id="uat" if r.kind == "functional" else "regression",
-                              type="positive", priority="P0" if r.kind == "functional" else "P1", steps=[f"Exercise: {a}" for a in r.acceptance] or [f"Verify: {r.text}"],
-                              expected=r.acceptance or ["behaviour matches the requirement"], trace=Trace(node_ids=r.mapped_nodes, requirement_ids=[r.id]),
-                              automation_candidate=bool(r.mapped_nodes)))
+    if reqs:
+        # requirement-driven: keep generic endpoint cases only for code the requirements map to, then design cases per requirement
+        scope = {n for r in reqs for n in r.mapped_nodes}
+        cases = [c for c in cases if set(c.trace.node_ids) & scope]
+        for i, c in enumerate(cases, 1):
+            c.id = f"TC-{i:03d}"
+        for r in reqs:
+            cases += req_mod.design_cases(r, len(cases) + 1)
     cases += roles.functional_quality(s["ctx"], s["digest"], cases, reqs, len(cases))
-    # capability-driven cases inherit the requirements whose mapped nodes they exercise
+    # generic cases inherit a requirement only when they share its code AND are about the same thing (semantic check)
     for c in cases:
         if not c.trace.requirement_ids and c.trace.node_ids:
-            c.trace.requirement_ids = [r.id for r in reqs if set(r.mapped_nodes) & set(c.trace.node_ids)]
+            c.trace.requirement_ids = [r.id for r in reqs if set(r.mapped_nodes) & set(c.trace.node_ids)
+                                       and req_mod.relevance(r.text, f"{c.title} {c.capability_id}")[0] == "RELEVANT"]
     return {"cases": cases}
+
+
+def _n_trace(s: _S) -> dict:
+    reqs = s.get("requirements", [])
+    if not reqs:
+        return {"traceability": [], "trace_findings": []}
+    reg = s["regression"]
+    tests = [d.test_id for d in reg.decisions if d.decision.value in ("RUN", "REVIEW", "UPDATE", "EXPAND") and not d.test_id.startswith("proposed:")]
+    rejects = roles.trace_review(s["ctx"], reqs, s["cases"], tests)
+    _docs, idf = req_mod._concept_index(s["svc"].store, s["snap"])
+    traces, findings = req_mod.trace(reqs, s["cases"], tests, rejects, idf)
+    return {"traceability": traces, "trace_findings": findings}
 
 
 def _n_plans(s: _S) -> dict:
@@ -173,7 +192,21 @@ def _n_regression(s: _S) -> dict:
 
 
 def _n_audit(s: _S) -> dict:
-    return {"audit": auditor_mod.audit(s["ctx"], s["matrix"], s["strategy"], s["cases"], s["plans"], s.get("requirements", []), s["risk"], s["digest"])}
+    v = auditor_mod.audit(s["ctx"], s["matrix"], s["strategy"], s["cases"], s["plans"], s.get("requirements", []), s["risk"], s["digest"])
+    from qa_core.schemas.planning import AuditFinding
+
+    for t in s.get("traceability", []):
+        if t.status == "NOT_COVERED":
+            v.findings.append(AuditFinding(severity="major", artifact="traceability", message=f"requirement {t.requirement_id} has no relevant test ({t.note})"))
+        elif t.status == "PARTIAL":
+            v.findings.append(AuditFinding(severity="minor", artifact="traceability", message=f"requirement {t.requirement_id} is only weakly covered"))
+    for f in s.get("trace_findings", [])[:30]:
+        v.findings.append(AuditFinding(severity="minor", artifact="traceability", message=f))
+    v.findings = [f for f in v.findings if not (f.artifact == "requirements" and "has no test case" in f.message and s.get("traceability"))]
+    if v.verdict == "PASS" and any(f.severity in ("major", "blocker") for f in v.findings):
+        v.verdict = "REVISE"
+        v.reason = "deterministic checks and semantic traceability"
+    return {"audit": v}
 
 
 def _n_gates(s: _S) -> dict:
@@ -204,6 +237,7 @@ def _n_package(s: _S) -> dict:
                                          "impacted": sorted(imp.ids() | set(cs.seeds) | {s.node_id for s in cs.symbols if s.kind == "deleted"}
                                                             | {f"package:{d.name}" for d in cs.dependency_changes})[:2000]},
                          risk=s["risk"], cohorts=s["cohorts"], applicability=s["matrix"], strategy=s["strategy"], requirements=s.get("requirements", []),
+                         requirement_review=s.get("requirement_review", {}), traceability=s.get("traceability", []),
                          test_cases=s["cases"], coverage_matrix=cov, domain_plans=s["plans"], regression=s["regression"], gate_preview=s["gates"], audit=s["audit"],
                          blind_spots=[json.loads(b.model_dump_json()) for b in s["snap"].blind_spots],
                          assumptions=[*s["cohorts"].assumptions, *s["strategy"].assumptions, *[f"skipped: {x}" for x in s["ctx"].budget.skipped]],
@@ -214,10 +248,10 @@ def _n_package(s: _S) -> dict:
 def build_graph():
     g = StateGraph(_S)
     for name, fn in (("impact", _n_impact), ("risk", _n_risk), ("cohorts", _n_cohorts), ("context", _n_context), ("applicability", _n_applicability),
-                     ("strategy", _n_strategy), ("functional", _n_functional), ("plans", _n_plans), ("regression", _n_regression), ("audit", _n_audit),
+                     ("strategy", _n_strategy), ("functional", _n_functional), ("plans", _n_plans), ("regression", _n_regression), ("trace", _n_trace), ("audit", _n_audit),
                      ("gates", _n_gates), ("package", _n_package)):
         g.add_node(name, fn)
-    order = ["impact", "risk", "cohorts", "context", "applicability", "strategy", "functional", "plans", "regression", "audit", "gates", "package"]
+    order = ["impact", "risk", "cohorts", "context", "applicability", "strategy", "functional", "plans", "regression", "trace", "audit", "gates", "package"]
     g.set_entry_point(order[0])
     for a, b in itertools.pairwise(order):
         g.add_edge(a, b)
@@ -285,31 +319,38 @@ def run_feature_workflow(svc: IntelligenceService, product_id: str, doc: Path, p
     budget = Budget(profile=prof.name, token_budget=prof.token_budget, wallclock_budget_s=prof.wallclock_s)
     ctx = AgentContext(gateway=gateway, profile=prof, product=product, store=svc.store, snap=snap, budget=budget,
                        known_nodes={n.id for n in svc.store.nodes(snap.id)}, workspace=product_id)
+    reqs = req_mod.extract(text, str(doc))
     out = roles.requirement_quality(ctx, text, str(doc))
-    if out and out.requirements:
+    if not reqs and out and out.requirements:   # unstructured prose: the model's extraction is the starting point
         reqs = [Requirement(id=r.id if r.id.startswith("R-") else f"R-{i:02d}", text=r.text, source=str(doc), kind=r.kind, acceptance=r.acceptance,
                             ambiguities=r.ambiguities, testable=r.testable) for i, r in enumerate(out.requirements, 1)]
-    else:
-        reqs = extract_requirements_heuristic(text, str(doc))
+    elif out and out.requirements:               # structured document: the model may enrich, never re-split
+        for r in reqs:
+            best = max(out.requirements, key=lambda m: len(req_mod.concepts(m.text) & req_mod.concepts(r.text)), default=None)
+            if best and len(req_mod.concepts(best.text) & req_mod.concepts(r.text)) >= 3:
+                r.acceptance = list(dict.fromkeys([*r.acceptance, *best.acceptance]))
+                r.ambiguities = list(dict.fromkeys([*r.ambiguities, *best.ambiguities]))
     if not reqs:
         reqs = [Requirement(id="R-01", text=(title or doc.stem)[:200], source=str(doc), ambiguities=["document yields no testable statements"], testable=False)]
     retr = Retriever(svc.store, snap.id)
-    seeds: set[str] = set()
     for r in reqs:
-        hits = retr.search(r.text, k=4)
-        top = hits[0].score if hits else 0
-        r.mapped_nodes = [h.node.id for h in hits if top and h.score >= 0.45 * top][:3]
-        seeds |= set(r.mapped_nodes)
+        r.mapped_nodes = req_mod.map_to_code(r, svc.store, snap, retr)
+        req_mod.review(r, text)
+    review = {"questions": [*req_mod.document_questions(reqs, text), *((out.gaps if out else []) or [])][:20]}
+    seeds: set[str] = {n for r in reqs for n in r.mapped_nodes if not n.startswith("test:")}
     kinds = set()
     low = text.lower()
     for word, kind in (("sso", "auth"), ("login", "auth"), ("authenticat", "auth"), ("tenant", "tenant_boundary"), ("pii", "sensitive_data"), ("gdpr", "sensitive_data"),
                        ("migration", "schema"), ("flag", "feature_flag"), ("cache", "cache"), ("queue", "background_job"), ("webhook", "background_job"), ("ui", "ui"), ("screen", "ui")):
         if word in low:
             kinds.add(kind)
+    tag_kinds = {"authorization": "auth", "authentication": "auth", "tenant_isolation": "tenant_boundary", "compatibility": "api_contract", "schedule": "background_job"}
+    kinds |= {tag_kinds[t] for r in reqs for t in r.tags if t in tag_kinds}
     cs = ChangeExtractor(svc.store, svc.repo_root(product_id), product_id).from_nodes(sorted(seeds), snap, source="feature", title=title or doc.stem,
                                                                                       description=text[:2000], kinds=sorted(kinds | {"code"}))
     state = build_graph().invoke({"svc": svc, "product_id": product_id, "workflow": "feature", "profile": prof, "gateway": gateway, "snap": snap,
-                                  "base_snap": None, "changeset": cs, "diff_text": "", "requirements": reqs})
+                                  "base_snap": None, "changeset": cs, "diff_text": "", "requirements": reqs,
+                                  "requirement_review": review})
     pkg: QualityPackage = state["package"]
     pkg.budget.tokens_used += budget.tokens_used
     pkg.budget.calls += budget.calls
