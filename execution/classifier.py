@@ -34,6 +34,15 @@ RULES: list[tuple[FailureClass, str, re.Pattern[str]]] = [
     (FailureClass.PRODUCT_DEFECT, "assertion", re.compile(r"(AssertionError|assert .* (==|!=|in|not in|<|>)|expect\(received\)|Expected: .*\n.*Received|toBe\(|toEqual\(|"
                                                            r"status_code in \(|was not refused|accepted: \d+|rows visible to both tenants|identical export|contract fields missing)", re.IGNORECASE)),
 ]
+# failures that say a *generated* test was set up wrongly, not that the product misbehaved; checked first for generated tests
+GENERATED_RULES = [
+    (FailureClass.TEST_DEFECT, "request_not_authenticated", re.compile(r"(assert 401 == (?!401\b)\d{3}|unexpected status 401\b)")),
+    (FailureClass.TEST_DEFECT, "required_input_missing", re.compile(r"(unexpected status 422\b.*(\"type\":\s*\"missing\"|Field required)|assert 422 == 2\d\d)")),
+    (FailureClass.DATA_ISSUE, "precondition_state", re.compile(r"(limit reached|quota exceeded|upgrade to (create|add|use)|already exists|unexpected status 402\b|assert 402 == 2\d\d)",
+                                                               re.IGNORECASE)),
+]
+# the async test harness itself (connections reused across event loops), whoever wrote the test
+HARNESS = re.compile(r"(Event loop is closed|attached to a different (event )?loop|Future .* attached to a different loop)")
 INFRA_EXIT = {137, 139, 143}
 
 
@@ -64,6 +73,16 @@ def classify(result: ExecutionResult, *, generated: bool, policy_test: bool, exi
         signals.append(f"exit_code={exit_code}")
         return FailureClassification(test_id=result.test_id, job_id=result.job_id, failure_class=FailureClass.INFRASTRUCTURE_FAILURE, confidence=0.85, signals=signals,
                                      message=result.message[:300])
+    m = HARNESS.search(text)
+    if m:
+        return FailureClassification(test_id=result.test_id, job_id=result.job_id, failure_class=FailureClass.TEST_DEFECT, confidence=0.8,
+                                     signals=[f"async_harness:{m.group(0)[:50]}"], message=result.message[:300])
+    if generated:
+        for cls, name, rx in GENERATED_RULES:
+            m = rx.search(result.message)
+            if m:
+                return FailureClassification(test_id=result.test_id, job_id=result.job_id, failure_class=cls, confidence=0.75,
+                                             signals=[f"{name}:{m.group(0)[:50]}", "generated_test_setup"], message=result.message[:300])
     # the crash message (first non-empty line) is decisive; the full traceback, which quotes test source, is only a fallback
     head = next((ln for ln in result.message.splitlines() if ln.strip()), "")
     matched = next(((cls, name, rx.search(head)) for cls, name, rx in RULES if rx.search(head)), None)
@@ -108,6 +127,10 @@ def classify_with_model(ctx: Any, c: FailureClassification, result: ExecutionRes
     if test_source:
         parts.append((f"TEST SOURCE:\n{test_source[:4000]}", True))
     out = ctx.structured(Role.CLASSIFIER, Out, system, parts, what="failure classifier")
+    if out and out.failure_class == "PRODUCT_DEFECT" and "generated_non_policy_assertion" in c.signals:
+        # a new, unreviewed expectation cannot become a defect on the model's word: it stays for review, with the model's reason
+        return FailureClassification(test_id=c.test_id, job_id=c.job_id, failure_class=FailureClass.UNKNOWN, confidence=c.confidence,
+                                     signals=[*c.signals, "model_suggests_product_defect"], source="model", message=out.reason[:300])
     if out and out.failure_class in FailureClass.__members__ and out.failure_class != "UNKNOWN":
         return FailureClassification(test_id=c.test_id, job_id=c.job_id, failure_class=FailureClass(out.failure_class), confidence=min(0.7, out.confidence),
                                      signals=[*c.signals, "model_opinion"], source="model", message=out.reason[:300])

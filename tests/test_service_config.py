@@ -68,7 +68,7 @@ def test_model_written_tests_import_from_the_project_root():
 def test_model_written_tests_use_the_supported_httpx_client():
     from qa_core.orchestration.automation_workflow import _normalize_llm_test
     _, out = _normalize_llm_test("tests/test_x.py", "from httpx import AsyncClient\nasync def test_a():\n    async with AsyncClient(app=app, base_url='http://t') as c:\n        pass\n", "TC-1", {"test_root": "tests"})
-    assert "AsyncClient(transport=ASGITransport(app=app), base_url='http://t')" in out and out.startswith("from httpx import ASGITransport\n")
+    assert "AsyncClient(transport=ASGITransport(app=app), base_url='http://t', headers=_qa_auth_headers())" in out and out.startswith("from httpx import ASGITransport\n")
 
 
 def test_generated_file_brings_its_own_client_fixture_when_the_project_has_none(tmp_path):
@@ -77,15 +77,61 @@ def test_generated_file_brings_its_own_client_fixture_when_the_project_has_none(
     (tmp_path / "app").mkdir()
     (tmp_path / "app" / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n")
     assert find_asgi_app(tmp_path) == "from app.main import app"
-    out = render_file(["def test_a(client):\n    assert client.get('/').status_code < 500\n"], PytestConventions(app_import="from app.main import app"), False)
+    from plugins.pytest_plugin.generator import harness_conftest
+    conv = PytestConventions(app_import="from app.main import app")
+    out = harness_conftest(conv)
     assert "def client():" in out and "return TestClient(app)" in out and "import pytest" in out
-    compile(out, "t.py", "exec")
+    compile(out, "conftest.py", "exec")
+    assert "def client" not in render_file(["def test_a(client):\n    assert client.get('/').status_code < 500\n"], conv, False)
 
 
 def test_configured_test_token_becomes_the_generated_tests_identity():
     from plugins._sdk.conventions import Identity, PytestConventions
     from plugins.pytest_plugin.generator import TEST_USER_FIXTURE, render_file
     conv = PytestConventions(app_import="from app.main import app", identities=[Identity(fixture=TEST_USER_FIXTURE)])
-    out = render_file([f"def test_a(client, {TEST_USER_FIXTURE}):\n    assert client.get('/x', headers={TEST_USER_FIXTURE}).status_code == 200\n"], conv, False)
+    from plugins.pytest_plugin.generator import harness_conftest
+    out = harness_conftest(conv)
     assert f"def {TEST_USER_FIXTURE}():" in out and "QA_AUTH_HEADER_VALUE" in out and "pytest.skip" in out
+    compile(out, "conftest.py", "exec")
+    assert render_file(["def test_a(client):\n    assert True\n"], conv, False).count("def ") >= 1
+
+
+def test_model_written_clients_act_as_the_test_user_except_anonymous_tests():
+    from qa_core.orchestration.automation_workflow import _normalize_llm_test
+    src = ("from fastapi.testclient import TestClient\nfrom app.main import app\n\nclass TestX:\n"
+           "    def test_missing_query(self):\n        client = TestClient(app)\n        assert client.get('/x').status_code == 422\n\n"
+           "    def test_unauthenticated(self):\n        client = TestClient(app)\n        assert client.get('/x').status_code == 401\n")
+    _, out = _normalize_llm_test("tests/test_x.py", src, "TC-1", {"test_root": "tests"})
+    assert out.count("TestClient(app, headers=_qa_auth_headers())") == 1 and out.count("TestClient(app)\n") == 1
+    assert out.index("def _qa_auth_headers") < out.index("class TestX")
     compile(out, "t.py", "exec")
+
+
+def test_async_sqlalchemy_projects_get_an_unpooled_harness():
+    from plugins._sdk.conventions import PytestConventions
+    from plugins.pytest_plugin.generator import harness_conftest
+    assert harness_conftest(PytestConventions(requirements=["sqlalchemy[asyncio]>=2.0.0", "asyncpg>=0.30.0"]))
+    assert harness_conftest(PytestConventions(requirements=["fastapi", "sqlalchemy>=2"])) is None
+
+
+def test_classifier_does_not_call_generated_test_setup_mistakes_product_defects():
+    from execution.classifier import classify
+    from qa_core.schemas import ExecutionResult, StepStatus
+    def c(msg, generated=True):
+        return classify(ExecutionResult(job_id="j", test_id="t", status=StepStatus.FAIL, message=msg), generated=generated, policy_test=False).failure_class.value
+    assert c("assert 401 == 422") == "TEST_DEFECT"
+    assert c('AssertionError: unexpected status 422: {"detail":[{"type":"missing","loc":["query","q"],"msg":"Field required"}]}') == "TEST_DEFECT"
+    assert c('AssertionError: {"detail":"Project limit reached (1 on free plan). Upgrade to create more."}') == "DATA_ISSUE"
+    assert c("RuntimeError: Event loop is closed", generated=False) == "TEST_DEFECT"
+    assert c("assert 403 == 401") == "UNKNOWN"          # an unexpected 403 for an anonymous request stays for review (it can be a real bypass)
+    assert c("assert 401 == 422", generated=False) != "TEST_DEFECT"
+
+
+def test_killed_fuzz_run_still_reports_each_operation():
+    from plugins.schemathesis_plugin.plugin import _from_progress
+    from qa_core.schemas import ExecutionJob
+    log = "GET /api/a .                [ 10%]\nGET /api/b F                [ 20%]\nGET /api/admin/activity Killed\n"
+    job = ExecutionJob(workspace_id="w", product_id="p", plugin_id="schemathesis", environment_id="e", image="i", command=["true"])
+    rs = {r.test_id.split("::")[1]: r for r in _from_progress(job, log, [])}
+    assert rs["GET /api/a"].status.value == "PASS" and rs["GET /api/b"].status.value == "FAIL"
+    assert "killed while testing" in rs["GET /api/admin/activity"].message

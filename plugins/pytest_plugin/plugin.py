@@ -118,6 +118,9 @@ class PytestPlugin:
         if sources:
             files[f"{conv.test_root}/{GENERATED_DIR}/__init__.py"] = ""
             files[f"{conv.test_root}/{GENERATED_DIR}/test_generated.py"] = generator.render_file(sources, conv, needs_pytest)
+            harness = generator.harness_conftest(conv)
+            if harness:
+                files[f"{conv.test_root}/{GENERATED_DIR}/conftest.py"] = harness
         if plan.get("tenancy_matrix"):
             # the whole product's scoped surface x identity classes, not only the impacted endpoints
             matrix = [t for t in generator.gen_tenancy_matrix(endpoints, conv) if t[0] not in seen_fn]
@@ -164,7 +167,7 @@ class PytestPlugin:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
-        gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p]
+        gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p and not p.endswith("conftest.py")]
         args = ["-q", "-p", "no:cacheprovider", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
         if collect_only:
             args.append("--collect-only")
@@ -207,7 +210,10 @@ class PytestPlugin:
                 ph = t.get(phase) or {}
                 if ph.get("outcome") in ("failed", "error"):
                     crash = ph.get("crash") or {}
-                    msg = (crash.get("message") or "") + "\n" + str(ph.get("longrepr") or "")
+                    longrepr = str(ph.get("longrepr") or "")
+                    # setup errors (a missing fixture) have no crash summary: the first "E " line of the report is the message
+                    head = crash.get("message") or next((ln[1:].strip() for ln in longrepr.splitlines() if ln.startswith("E ")), "")
+                    msg = (head + "\n" + longrepr).strip()
                     break
             if outcome == StepStatus.SKIPPED and not msg:
                 msg = str((t.get("setup") or {}).get("longrepr") or "")

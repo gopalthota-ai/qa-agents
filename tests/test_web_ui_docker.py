@@ -33,7 +33,7 @@ with sync_playwright() as p:
     page.locator("a[href*='/releases/rel_']").first.click(); page.get_by_text("Evidence judged for this candidate").wait_for(timeout=15000)
     page.get_by_role("button", name="Replay decision").click(); page.get_by_text("Reproduced").wait_for(timeout=15000); print("REPLAY_OK")
     page.goto(base + "/agents/qa/#/p/shop/changes"); page.get_by_text("Quality packages").wait_for(timeout=15000)
-    page.locator("a[href*='/packages/']").first.click(); page.get_by_text("Applicability across the capability registry").wait_for(timeout=15000); print("PACKAGE_OK")
+    page.locator("a[href*='/packages/']").first.click(); page.get_by_text("Kinds of testing: what is required").wait_for(timeout=15000); print("PACKAGE_OK")
     page.screenshot(path="/out/package.png", full_page=True); b.close()
 '''
 
