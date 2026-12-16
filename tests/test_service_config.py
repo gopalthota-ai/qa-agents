@@ -156,7 +156,7 @@ def test_signed_endpoints_get_a_forged_signature_test():
 
 def test_requirement_subject_decides_the_first_endpoint():
     from qa_core.requirements import subject_first
-    nodes = ["endpoint:POST /api/billing/verify-payment", "symbol:x", "endpoint:POST /api/billing/webhook"]
-    assert subject_first("Razorpay webhooks must be rejected unless the signature matches.", nodes)[0] == "endpoint:POST /api/billing/webhook"
-    assert subject_first("Processing the same webhook event twice must not change anything.", nodes)[0] == "endpoint:POST /api/billing/webhook"
-    assert subject_first("A user can subscribe; it becomes active after the payment signature is verified.", nodes) == nodes
+    nodes = ["endpoint:POST /api/payments/confirm", "symbol:x", "endpoint:POST /api/payments/webhook"]
+    assert subject_first("Payment webhooks must be rejected unless the signature matches.", nodes)[0] == "endpoint:POST /api/payments/webhook"
+    assert subject_first("Processing the same webhook event twice must not change anything.", nodes)[0] == "endpoint:POST /api/payments/webhook"
+    assert subject_first("A user can subscribe; it becomes active after the signature is confirmed.", nodes) == nodes

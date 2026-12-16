@@ -431,7 +431,7 @@ def map_to_code(req: Requirement, store, snap, retriever, k: int = 6) -> list[st
 
 def subject_first(text: str, nodes: list[str]) -> list[str]:
     """Order mapped nodes so the endpoint named by the requirement's subject (the words before its first modal verb, e.g.
-    "Razorpay webhooks" in "Razorpay webhooks must be rejected...") comes first: test design and generation use the first endpoints."""
+    "Payment webhooks" in "Payment webhooks must be rejected...") comes first: test design and generation use the first endpoints."""
     m = re.split(r"\b(?:must|should|shall|can|cannot|may|will|is|are|keeps?|has|have)\b", core_text(text), maxsplit=1)
     subject = concepts(m[0]) if m else set()
     if not subject:
