@@ -426,7 +426,26 @@ def map_to_code(req: Requirement, store, snap, retriever, k: int = 6) -> list[st
             continue
         if relevance(req.text, f"{n.id} {n.name}")[0] == "RELEVANT":
             strong.append(n.id)
-    return list(dict.fromkeys([*explicit, *by_concept, *strong]))[:k]
+    return subject_first(req.text, list(dict.fromkeys([*explicit, *by_concept, *strong]))[:k])
+
+
+def subject_first(text: str, nodes: list[str]) -> list[str]:
+    """Order mapped nodes so the endpoint named by the requirement's subject (the words before its first modal verb, e.g.
+    "Payment webhooks" in "Payment webhooks must be rejected...") comes first: test design and generation use the first endpoints."""
+    m = re.split(r"\b(?:must|should|shall|can|cannot|may|will|is|are|keeps?|has|have)\b", core_text(text), maxsplit=1)
+    subject = concepts(m[0]) if m else set()
+    if not subject:
+        return nodes
+    def score(n: str) -> int:
+        if not n.startswith("endpoint:"):
+            return 0
+        path = n.split(" ", 1)[-1]
+        return len(concepts(re.sub(r"[/_{}-]+", " ", path)) & subject)
+    best = max((score(n) for n in nodes), default=0)
+    if best == 0:
+        return nodes
+    first = [n for n in nodes if score(n) == best]
+    return [*first, *[n for n in nodes if n not in first]]
 
 
 # -- test design -----------------------------------------------------------------------------------------

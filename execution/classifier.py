@@ -38,7 +38,7 @@ RULES: list[tuple[FailureClass, str, re.Pattern[str]]] = [
 GENERATED_RULES = [
     (FailureClass.TEST_DEFECT, "request_not_authenticated", re.compile(r"(assert 401 == (?!401\b)\d{3}|unexpected status 401\b)")),
     (FailureClass.TEST_DEFECT, "required_input_missing", re.compile(r"(unexpected status 422\b.*(\"type\":\s*\"missing\"|Field required)|assert 422 == 2\d\d)")),
-    (FailureClass.DATA_ISSUE, "precondition_state", re.compile(r"(limit reached|quota exceeded|upgrade to (create|add|use)|already exists|unexpected status 402\b|assert 402 == 2\d\d)",
+    (FailureClass.DATA_ISSUE, "precondition_state", re.compile(r"(limit reached|quota exceeded|upgrade to (create|add|use)|already exists|no active \w+|not found to \w+|unexpected status 402\b|assert 402 == 2\d\d)",
                                                                re.IGNORECASE)),
 ]
 # the async test harness itself (connections reused across event loops), whoever wrote the test

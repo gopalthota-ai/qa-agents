@@ -268,6 +268,30 @@ class RequirementIn(BaseModel):
     use_llm: bool = True
 
 
+class DocumentIn(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=4, max_length=21_000_000)   # ~15 MB file
+
+
+@app.post("/api/v1/products/{product_id}/requirements/extract")
+def extract_requirements_text(product_id: str, body: DocumentIn, p: Annotated[Principal, Depends(writer)]) -> dict:
+    """Text of an uploaded requirements document (PDF, Word .docx, Markdown or text), to review before analysing it."""
+    import base64
+    import binascii
+
+    from qa_core.doc_text import DocumentError, extract_text
+    _product(svc_for(p), product_id)
+    try:
+        data = base64.b64decode(body.content_base64, validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise HTTPException(400, "content_base64 is not valid base64") from e
+    try:
+        text = extract_text(body.file_name, data)
+    except DocumentError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"text": text[:200_000], "truncated": len(text) > 200_000, "characters": len(text)}
+
+
 @app.post("/api/v1/products/{product_id}/requirements", status_code=202)
 def analyze_requirements(product_id: str, body: RequirementIn, p: Annotated[Principal, Depends(writer)]) -> dict:
     """Requirement document -> review, strategy, test plan, test cases traced to each requirement (semantic audit), regression."""

@@ -143,21 +143,39 @@ function Strategy({ pid }: { pid: string }) {
 function Requirements({ pid, canWrite }: { pid: string; canWrite: boolean }) {
   const { data, reload } = useApi<any[]>(`/products/${pid}/packages`);
   const [f, setF] = useState({ title: "", text: "", profile: "standard", use_llm: true });
+  const [fileMsg, setFileMsg] = useState("");
   const onFile = async (file?: File) => {
     if (!file) return;
-    const text = await file.text();
-    setF((x) => ({ ...x, text, title: x.title || file.name.replace(/\.(md|markdown|txt)$/i, "") }));
+    const title = file.name.replace(/\.(md|markdown|txt|pdf|docx)$/i, "");
+    setFileMsg("");
+    if (/\.(md|markdown|txt)$/i.test(file.name)) {
+      const text = await file.text();
+      setF((x) => ({ ...x, text, title: x.title || title }));
+      return;
+    }
+    // PDF and Word: the server extracts the text; it lands in the box below so you can check it before analysing
+    setFileMsg(`Reading ${file.name}…`);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const r = await post<any>(`/products/${pid}/requirements/extract`, { file_name: file.name, content_base64: btoa(bin) });
+      setF((x) => ({ ...x, text: r.text, title: x.title || title }));
+      setFileMsg(`Read ${r.characters.toLocaleString()} characters from ${file.name}${r.truncated ? " (truncated)" : ""}. Check the text below, then analyze.`);
+    } catch (e) {
+      setFileMsg(String((e as Error).message || e));
+    }
   };
   const rows = (data || []).filter((p) => p.workflow === "feature");
   return (
     <>
       {canWrite && (
         <Card title="Analyze a requirement">
-          <p className="muted">Paste a requirement or specification, or choose a Markdown or text file. You get a requirement review, a test strategy and plan,
+          <p className="muted">Paste a requirement or specification, or choose a file: PDF, Word (.docx), Markdown or text. You get a requirement review, a test strategy and plan,
             test cases traced to each requirement, and which existing tests to run.</p>
           <div className="form">
             <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="title, e.g. Invoice export" />
-            <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input type="file" accept=".md,.markdown,.txt,.pdf,.docx,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(e) => onFile(e.target.files?.[0])} />
             <select value={f.profile} onChange={(e) => setF({ ...f, profile: e.target.value })}>
               {["quick", "standard", "deep"].map((p) => <option key={p}>{p}</option>)}
             </select>
@@ -165,6 +183,7 @@ function Requirements({ pid, canWrite }: { pid: string; canWrite: boolean }) {
               <input type="checkbox" checked={f.use_llm} onChange={(e) => setF({ ...f, use_llm: e.target.checked })} /> Use AI models
             </label>
           </div>
+          {fileMsg && <p className="muted">{fileMsg}</p>}
           <textarea className="doc" rows={12} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}
             placeholder={"PL-1. A user must not be able to create more projects than their plan allows...\nPL-2. ..."} />
           <JobRunner label="Analyze requirement" start={() => post(`/products/${pid}/requirements`, f)} onDone={reload} />
