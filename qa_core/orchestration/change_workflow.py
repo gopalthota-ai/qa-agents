@@ -308,13 +308,9 @@ def extract_requirements_heuristic(text: str, source: str) -> list[Requirement]:
 
 
 def read_document(path: Path) -> str:
-    if path.suffix.lower() == ".pdf":
-        try:
-            from pypdf import PdfReader
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError("PDF support needs `uv add pypdf`") from e
-        return "\n".join((p.extract_text() or "") for p in PdfReader(str(path)).pages)
-    return path.read_text(errors="replace")
+    """Markdown, text, PDF or Word (.docx): see qa_core/doc_text.py."""
+    from qa_core.doc_text import read_document as _read
+    return _read(path)
 
 
 def run_feature_workflow(svc: IntelligenceService, product_id: str, doc: Path, profile: str = "standard", gateway=None, title: str | None = None) -> QualityPackage:
