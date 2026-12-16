@@ -153,6 +153,43 @@ class RequirementTrace(QAModel):
     note: str = ""
 
 
+class PrdApproach(QAModel):
+    """One kind of testing in a PRD test strategy, with the requirements that call for it."""
+    kind: str
+    proves: str
+    how: str
+    priority: str = "P2"
+    requirement_ids: list[str] = Field(default_factory=list)
+    automated: bool = True
+
+
+class PrdRisk(QAModel):
+    risk: str
+    requirement_ids: list[str] = Field(default_factory=list)
+    mitigation: str = ""
+
+
+class PrdStrategy(QAModel):
+    """Test strategy for a requirements document, written around the requirements (see qa_core/prd_strategy.py)."""
+    summary: str = ""
+    risk_level: str = "LOW"
+    risk_areas: list[str] = Field(default_factory=list)
+    objectives: list[str] = Field(default_factory=list)
+    scope_in: list[str] = Field(default_factory=list)
+    scope_out: list[str] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+    approach: list[PrdApproach] = Field(default_factory=list)
+    risks: list[PrdRisk] = Field(default_factory=list)
+    matrix: dict[str, list[str]] = Field(default_factory=dict)
+    test_data: list[str] = Field(default_factory=list)
+    environments: list[str] = Field(default_factory=list)
+    entry_criteria: list[str] = Field(default_factory=list)
+    exit_criteria: list[str] = Field(default_factory=list)
+    automated: list[str] = Field(default_factory=list)
+    manual: list[str] = Field(default_factory=list)
+    case_counts: dict[str, int] = Field(default_factory=dict)
+
+
 class TestCase(QAModel):
     id: str
     title: str
@@ -293,6 +330,7 @@ class QualityPackage(QAModel):
     requirements: list[Requirement] = Field(default_factory=list)
     requirement_review: dict[str, Any] = Field(default_factory=dict)   # document-level questions and gaps
     traceability: list[RequirementTrace] = Field(default_factory=list)
+    prd_strategy: PrdStrategy | None = None
     test_cases: list[TestCase] = Field(default_factory=list)
     coverage_matrix: dict[str, Any] = Field(default_factory=dict)
     domain_plans: list[DomainPlan] = Field(default_factory=list)

@@ -230,6 +230,12 @@ def _n_package(s: _S) -> dict:
         cov["by_requirement"].setdefault(r.id, [])
     for e in imp.endpoints:
         cov["by_endpoint"].setdefault(e.node.id, [])
+    prd = None
+    if s.get("requirements"):
+        from qa_core import prd_strategy
+        existing = [d.test_id for d in s["regression"].decisions if d.decision.value in ("RUN", "REVIEW", "UPDATE", "EXPAND") and not d.test_id.startswith("proposed:")]
+        prd = prd_strategy.build(cs.title, s["requirements"], s["cases"], s.get("traceability", []), list((s.get("requirement_review") or {}).get("questions", [])),
+                                 s["matrix"].decisions, existing)
     pkg = QualityPackage(product_id=s["product_id"], workflow=s["workflow"], profile=s["profile"].name, changeset=cs,
                          impact_summary={"endpoints": [e.node.id for e in imp.endpoints], "tests": [t.node.id for t in imp.tests], "tables": [t.node.id for t in imp.tables],
                                          "boundaries": imp.boundaries, "flags": imp.flags, "symbols": len([i for i in imp.impacted if i.node.type == NodeType.SYMBOL]),
@@ -237,7 +243,7 @@ def _n_package(s: _S) -> dict:
                                          "impacted": sorted(imp.ids() | set(cs.seeds) | {s.node_id for s in cs.symbols if s.kind == "deleted"}
                                                             | {f"package:{d.name}" for d in cs.dependency_changes})[:2000]},
                          risk=s["risk"], cohorts=s["cohorts"], applicability=s["matrix"], strategy=s["strategy"], requirements=s.get("requirements", []),
-                         requirement_review=s.get("requirement_review", {}), traceability=s.get("traceability", []),
+                         requirement_review=s.get("requirement_review", {}), traceability=s.get("traceability", []), prd_strategy=prd,
                          test_cases=s["cases"], coverage_matrix=cov, domain_plans=s["plans"], regression=s["regression"], gate_preview=s["gates"], audit=s["audit"],
                          blind_spots=[json.loads(b.model_dump_json()) for b in s["snap"].blind_spots],
                          assumptions=[*s["cohorts"].assumptions, *s["strategy"].assumptions, *[f"skipped: {x}" for x in s["ctx"].budget.skipped]],

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { api } from "../api";
 import { Badge, Bullets, Card, ErrorLine, Table, nice, useApi } from "../ui";
 
 const ORDER = ["MANDATORY", "RECOMMENDED", "CONDITIONAL", "UNKNOWN", "NOT_APPLICABLE"];
@@ -175,6 +176,8 @@ function RequirementSections({ p }: { p: any }) {
         </p>
       </Card>
 
+      {p.prd_strategy && <PrdStrategyCard st={p.prd_strategy} reqs={reqs} pid={p.product_id} run={p.run_id} />}
+
       <Card title="Requirement review">
         {reqs.map((r) => (
           <div key={r.id} className="req">
@@ -209,7 +212,7 @@ function RequirementSections({ p }: { p: any }) {
         />
       </Card>
 
-      <Card title="Test plan">
+      {!p.prd_strategy && <Card title="Test plan">
         <div className="cols">
           <div>
             <h3>Scope</h3>
@@ -228,7 +231,68 @@ function RequirementSections({ p }: { p: any }) {
             <Bullets items={(s.risks || []).slice(0, 6)} />
           </div>
         </div>
-      </Card>
+      </Card>}
     </>
+  );
+}
+
+
+async function download(pid: string, run: string) {
+  const md = await api<string>(`/products/${pid}/packages/${run}/test-strategy`);
+  const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: `${run}-test-strategy.md` });
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function PrdStrategyCard({ st, reqs, pid, run }: { st: any; reqs: any[]; pid: string; run: string }) {
+  const kinds: string[] = (st.approach || []).map((a: any) => a.kind);
+  return (
+    <Card title="Test strategy" actions={<button onClick={() => download(pid, run)}>Download (.md)</button>}>
+      <p className="lead"><Badge v={st.risk_level} /> {st.summary}</p>
+      <div className="cols">
+        <div>
+          <h3>Objectives</h3>
+          <Bullets items={st.objectives || []} />
+        </div>
+        <div>
+          <h3>Scope</h3>
+          <Bullets items={[...(st.scope_in || []).map((x: string) => `In: ${x}`), ...(st.scope_out || []).map((x: string) => `Out: ${x}`)]} />
+          {(st.open_questions || []).length > 0 && (<><h3>Open questions</h3><Bullets items={st.open_questions} /></>)}
+        </div>
+      </div>
+
+      <h3>Approach: kinds of testing</h3>
+      <Table
+        cols={["Priority", "Kind of testing", "What it proves", "How", "For"]}
+        rows={(st.approach || []).map((a: any) => [<Badge v={a.priority} />, <strong>{a.kind}</strong>, a.proves, a.how, a.requirement_ids.join(", ")])}
+      />
+
+      <h3>Top risks</h3>
+      <Table cols={["Risk", "Requirements", "How the strategy covers it"]} rows={(st.risks || []).map((r: any) => [r.risk, r.requirement_ids.join(", "), r.mitigation])} />
+
+      <h3>Requirements and kinds of testing</h3>
+      <Table
+        cols={["Requirement", ...kinds, "Test cases"]}
+        rows={reqs.map((r) => [<span title={r.text}>{r.id}</span>, ...kinds.map((k) => ((st.matrix?.[r.id] || []).includes(k) ? "●" : "")), String(st.case_counts?.[r.id] ?? 0)])}
+      />
+
+      <div className="cols">
+        <div>
+          <h3>Test data</h3>
+          <Bullets items={st.test_data || []} empty="No special data." />
+          <h3>Environments</h3>
+          <Bullets items={st.environments || []} />
+        </div>
+        <div>
+          <h3>Entry criteria</h3>
+          <Bullets items={st.entry_criteria || []} />
+          <h3>Exit criteria</h3>
+          <Bullets items={st.exit_criteria || []} />
+          <h3>Automation</h3>
+          <Bullets items={[`Automated: ${(st.automated || []).join(", ")}`, ...(st.manual || []).map((m: string) => `Manual: ${m}`)]} />
+        </div>
+      </div>
+    </Card>
   );
 }

@@ -70,8 +70,11 @@ def render_package(p: QualityPackage, pr_mode: bool = False) -> str:
         out.append(f"| … | NOT_APPLICABLE | rule | {cls_counts['NOT_APPLICABLE']} capabilities verified not applicable | see full package |")
     out.append("")
     s = p.strategy
-    out += [_h(6), "", s.summary, "", "Objectives:", *[f"- {o}" for o in s.objectives], "", "Exit criteria:", *[f"- {e}" for e in s.exit_criteria], "",
-            "Environments: " + "; ".join(s.environments), "", "Risks:", *[f"- {x}" for x in s.risks], ""]
+    if p.prd_strategy is not None:
+        out += [_h(6), "", *render_prd_strategy(p, heading=False).splitlines(), ""]
+    else:
+        out += [_h(6), "", s.summary, "", "Objectives:", *[f"- {o}" for o in s.objectives], "", "Exit criteria:", *[f"- {e}" for e in s.exit_criteria], "",
+                "Environments: " + "; ".join(s.environments), "", "Risks:", *[f"- {x}" for x in s.risks], ""]
     out += [_h(7), "", f"{len(p.test_cases)} cases.", "", "| id | title | capability | type | prio | trace | by |", "|---|---|---|---|---|---|---|",
             *[f"| {c.id} | {c.title} | {c.capability_id} | {c.type} | {c.priority} | {', '.join(f'`{n}`' for n in c.trace.node_ids[:2])} | {c.generated_by} |" for c in p.test_cases], ""]
     if not pr_mode:
@@ -132,10 +135,38 @@ def render_package(p: QualityPackage, pr_mode: bool = False) -> str:
     return "\n".join(out)
 
 
+def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
+    """The PRD test strategy as a document a team can share: plain words, every line tied to a requirement."""
+    st = p.prd_strategy
+    if st is None:
+        return ""
+    kinds = [a.kind for a in st.approach]
+    md: list[str] = []
+    if heading:
+        md += [f"# Test strategy: {p.changeset.title or p.run_id}", "", f"Product `{p.product_id}` · run `{p.run_id}` · {p.generated_at[:10]}", ""]
+    md += ["### 1. Summary", "", f"**Risk: {st.risk_level}.** {st.summary}", "",
+           "### 2. Objectives", "", *[f"- {o}" for o in st.objectives], "",
+           "### 3. Scope", "", *[f"- In: {x}" for x in st.scope_in], *[f"- Out: {x}" for x in st.scope_out], ""]
+    if st.open_questions:
+        md += ["Open questions:", *[f"- {q}" for q in st.open_questions], ""]
+    md += ["### 4. Approach: kinds of testing", "", "| priority | kind of testing | what it proves | how | for |", "|---|---|---|---|---|",
+           *[f"| {a.priority} | **{a.kind}** | {a.proves} | {a.how} | {', '.join(a.requirement_ids)} |" for a in st.approach], "",
+           "### 5. Top risks", "", "| risk | requirements | how the strategy covers it |", "|---|---|---|",
+           *[f"| {r.risk} | {', '.join(r.requirement_ids)} | {r.mitigation} |" for r in st.risks], "",
+           "### 6. Requirements and kinds of testing", "", "| requirement | " + " | ".join(kinds) + " | test cases |", "|---|" + "---|" * (len(kinds) + 1),
+           *[f"| {r.id} | " + " | ".join("●" if k in st.matrix.get(r.id, []) else "" for k in kinds) + f" | {st.case_counts.get(r.id, 0)} |" for r in p.requirements], "",
+           "### 7. Test data and environments", "", *[f"- Data: {d}" for d in st.test_data], *[f"- Environment: {e}" for e in st.environments], "",
+           "### 8. Entry and exit criteria", "", "Entry:", *[f"- {e}" for e in st.entry_criteria], "", "Exit:", *[f"- {e}" for e in st.exit_criteria], "",
+           "### 9. Automation", "", f"- Automated: {', '.join(st.automated)}", *[f"- Manual: {m}" for m in st.manual], ""]
+    return "\n".join(md)
+
+
 def write_package(p: QualityPackage, out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     md = out_dir / f"{p.run_id}.md"
     js = out_dir / f"{p.run_id}.json"
     md.write_text(render_package(p))
+    if p.prd_strategy is not None:
+        (out_dir / f"{p.run_id}-test-strategy.md").write_text(render_prd_strategy(p))
     js.write_text(json.dumps(json.loads(p.model_dump_json()), indent=1))
     return md, js

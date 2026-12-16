@@ -119,3 +119,38 @@ def test_feature_workflow_on_the_reference_app(tmp_path):
     assert all(t.status in ("COVERED", "PARTIAL") for t in pkg.traceability)
     assert any(c.capability_id in ("load", "volume") and "R4" in c.trace.requirement_ids for c in pkg.test_cases)
     assert pkg.requirement_review is not None
+    # the PRD gets a test strategy written around its requirements
+    st = pkg.prd_strategy
+    assert st is not None and st.objectives and all(o.split(":", 1)[0] in {"R1", "R2", "R3", "R4"} for o in st.objectives)
+    assert st.approach and all(a.requirement_ids for a in st.approach) and len(st.approach) <= 12
+    assert "positive signal" not in st.summary and "capabilities are mandatory" not in st.summary
+    from qa_core.orchestration.package import render_package, render_prd_strategy
+    doc_md = render_prd_strategy(pkg)
+    assert doc_md.startswith("# Test strategy: Invoice export") and "### 4. Approach" in doc_md
+    assert "### 1. Summary" in render_package(pkg)
+
+
+BILLING = """# Billing
+BL-1: A user can subscribe to Starter or Pro. The subscription becomes active only after the payment signature is verified.
+BL-2: Webhooks must be rejected unless the signature header matches an HMAC-SHA256 of the body with our webhook secret.
+BL-3: Processing the same webhook event twice must not change the subscription twice.
+BL-4: Cancelling a subscription keeps paid features until the end of the paid period, then falls back to Free.
+BL-5: A user can only view or cancel their own subscription.
+"""
+
+
+def test_prd_strategy_is_written_around_the_requirements():
+    from qa_core import prd_strategy
+    reqs = R.extract(BILLING, "billing.md")
+    for r in reqs:
+        R.review(r, BILLING)
+    st = prd_strategy.build("Billing", reqs, [], [], [], [], [])
+    assert st.risk_level == "HIGH" and any("money" in a for a in st.risk_areas)
+    kinds = {a.kind: a for a in st.approach}
+    assert kinds["Idempotency"].requirement_ids == ["BL-3"] and kinds["Idempotency"].priority == "P1"
+    assert "BL-5" in kinds["Data isolation"].requirement_ids
+    assert "BL-4" in kinds["Time and scheduling"].requirement_ids
+    assert "Performance" not in kinds and "AI output quality" not in kinds   # nothing the requirements don't call for
+    assert st.objectives[0].startswith("BL-1: A user can subscribe") and "signature is verified" in st.objectives[0]
+    assert any("stub" in d for d in st.test_data) and any("two users" in d for d in st.test_data)
+    assert st.matrix["BL-3"] and "Functional (API)" in st.matrix["BL-1"]
