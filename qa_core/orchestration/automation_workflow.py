@@ -192,9 +192,17 @@ def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, re
     endpoints = endpoint_dicts(store, snap, sorted(case_eps | imp_eps | set(all_eps)))
     flag_mods = {n.id: n.attrs.get("defined_in") for n in store.nodes(snap.id, type=NodeType.FLAG)}
     cases = []
+    req_text = {r.id: r.text for r in pkg.requirements}
     for c in pkg.test_cases:
         flags = [n for n in c.trace.node_ids if n.startswith("flag:")]
-        cases.append({"id": c.id, "title": c.title, "capability_id": c.capability_id, "node_ids": list(c.trace.node_ids), "steps": c.steps, "expected": c.expected,
+        nodes = list(c.trace.node_ids)
+        own = next((rid for rid in c.trace.requirement_ids if c.title.startswith(f"{rid}:")), None)
+        if own and own in req_text:
+            # a case designed from a requirement targets the endpoint the requirement is about first
+            from qa_core.requirements import subject_first
+            nodes = subject_first(req_text[own], nodes)
+        cases.append({"id": c.id, "title": c.title, "capability_id": c.capability_id, "node_ids": nodes, "steps": c.steps, "expected": c.expected,
+                      "preconditions": c.preconditions, "requirement_ids": list(c.trace.requirement_ids), "requirement_text": req_text.get(own or "", ""),
                       "flag_module": next((flag_mods.get(f) for f in flags if flag_mods.get(f)), None), "automation_target": c.automation_target})
     # TS symbols impacted or changed
     ts_ids = [s for s in pkg.impact_summary.get("impacted", []) if s.startswith("symbol:") and re.search(r"\.(ts|tsx|js|jsx):", s)]
@@ -607,7 +615,9 @@ def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_
 
 def _llm_author(ctx, digest_text, plan_p, bundle: Bundle, conventions, report):
     """Cases that no template covered get one model-authored file each (validated like any other)."""
-    untemplated = [c for c in plan_p["cases"] if not any(m.get("case_id") == c["id"] for m in bundle.tests.values())][:5]
+    untemplated = [c for c in plan_p["cases"] if not any(m.get("case_id") == c["id"] for m in bundle.tests.values())]
+    # the model's few tests go first to cases designed from requirements, then to those linked to one, then the rest
+    untemplated = sorted(untemplated, key=lambda c: (not c.get("requirement_text"), not c.get("requirement_ids")))[:5]
     conv = conventions if isinstance(conventions, dict) else getattr(conventions, "__dict__", {})
     test_user = bool(((plan_p.get("service_config") or {}).get("auth") or {}).get("token"))
     available = [conv.get("client_fixture") or "client", *[i["fixture"] if isinstance(i, dict) else i.fixture for i in conv.get("identities") or []],
@@ -640,6 +650,8 @@ def _normalize_llm_test(path: str, content: str, case_id: str, conventions) -> t
     if proj:
         pkg = re.escape(proj.replace("/", "."))
         content = re.sub(rf"^(\s*)(from|import)\s+{pkg}\.", r"\1\2 ", content, flags=re.MULTILINE)
+    # fixtures reach a test through conftest discovery; importing them from a conftest module fails (and the names may not exist there)
+    content = re.sub(r"^\s*from\s+(?:[\w.]+\.)?conftest\s+import\s+[^\n]+\n", "", content, flags=re.MULTILINE)
     content = _with_test_identity(content)
     # httpx 0.28 removed AsyncClient(app=...): the supported form wraps the app in an ASGITransport
     fixed = re.sub(r"AsyncClient\(\s*app\s*=\s*([\w.]+)", r"AsyncClient(transport=ASGITransport(app=\1)", content)

@@ -168,7 +168,7 @@ class PytestPlugin:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
         gen_files = [p for p in bundle.files if p.endswith(".py") and "__init__" not in p and not p.endswith("conftest.py")]
-        args = ["-q", "-p", "no:cacheprovider", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
+        args = ["-q", "-p", "no:cacheprovider", "--continue-on-collection-errors", "--json-report", "--json-report-file=/work/pytest-report.json", "--junitxml=/work/junit.xml", "-o", "cache_dir=/tmp/.pytest_cache"]
         if collect_only:
             args.append("--collect-only")
         proj = (self.conv.project_root if self.conv else "").strip("/")
@@ -221,6 +221,16 @@ class PytestPlugin:
             nodeid = f"{proj}/{t['nodeid']}" if proj and not t["nodeid"].startswith(proj + "/") else t["nodeid"]   # repo-relative, like the graph
             out.append(ExecutionResult(job_id=job.id, test_id=f"test:{nodeid}", status=outcome, duration_ms=int(float(t.get("duration") or 0) * 1000),
                                        message=re.sub(r"\x1b\[[0-9;]*m", "", msg)[-4000:], evidence_ids=[report.id]))
+        # a file that cannot be collected (bad import, syntax) is one ERROR of its own; the rest of the run still counts
+        proj = (self.conv.project_root if self.conv else "").strip("/")
+        for c in data.get("collectors", []):
+            nid = c.get("nodeid") or ""
+            if c.get("outcome") == "failed" and nid.endswith(".py"):
+                longrepr = str(c.get("longrepr") or "")
+                head = next((ln[1:].strip() for ln in longrepr.splitlines() if ln.startswith("E ")), "collection failed")
+                path = f"{proj}/{nid}" if proj and not nid.startswith(proj + "/") else nid
+                out.append(ExecutionResult(job_id=job.id, test_id=f"test:{path}", status=StepStatus.ERROR, message=(head + "\n" + longrepr)[-4000:],
+                                           evidence_ids=[report.id]))
         if not out:
             out.append(ExecutionResult(job_id=job.id, test_id="pytest:session", status=StepStatus.ERROR, message="no tests collected", evidence_ids=[report.id]))
         return out

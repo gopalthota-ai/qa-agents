@@ -129,7 +129,7 @@ def harness_conftest(conv: PytestConventions) -> str | None:
     fixtures = ""
     if not conv.client_fixture and conv.app_import:
         fixtures += ("@pytest.fixture\ndef client():\n    from fastapi.testclient import TestClient\n"
-                     f"    {conv.app_import}\n    return TestClient({conv.app_import.rsplit(' ', 1)[-1]})\n\n\n")
+                     f"    {conv.app_import}\n    return TestClient({conv.app_import.rsplit(' ', 1)[-1]}, raise_server_exceptions=False)\n\n\n")
     if any(i.fixture == TEST_USER_FIXTURE for i in conv.identities):
         fixtures += (f"@pytest.fixture\ndef {TEST_USER_FIXTURE}():\n    \"\"\"The product's configured test identity (service.auth.token).\"\"\"\n"
                      "    import os\n    value = os.environ.get(\"QA_AUTH_HEADER_VALUE\")\n"
@@ -294,6 +294,26 @@ def {fn}({client}):
     # default: happy path (api / smoke / regression / unit / integration / idempotency ...)
     fn = f"test_{name_base}_{slug(cap)}"
     idem = ""
+    sig_text = " ".join([case.get("title", ""), *case.get("preconditions", []), case.get("requirement_text", "")]).lower()
+    if cap == "api_security" and method in ("post", "put", "patch") and re.search(r"signature|hmac|secret", sig_text):
+        # signed requests (webhooks, payment callbacks): unsigned and forged requests must be refused. When the case is about a missing
+        # secret, the test environment is the one without it configured, so the same refusal is what "fail closed" means.
+        named = re.findall(r"\b((?:x-)?[a-z0-9-]*signature[a-z0-9-]*)\s+header", sig_text)
+        headers = sorted({*named, "x-signature", "x-hub-signature-256", "stripe-signature", "x-razorpay-signature"})
+        payload = sample_payload(body) if body else '{"event": "qa.forged", "payload": {}}'
+        closed = "not configured" in sig_text or "fail closed" in sig_text
+        fn = f"test_{name_base}_{'fails_closed_without_secret' if closed else 'rejects_unsigned_and_forged'}"
+        meta = {**meta, "policy": True}   # a security requirement: a failure here is a defect, not a guess about expected output
+        forged = "{" + ", ".join(f'"{h}": "qa-forged-signature"' for h in headers) + "}"
+        src = f'''{trace}
+def {fn}({client}):
+    """{case['title'][:150]}. Unsigned and forged requests must be refused (4xx){' even when no signing secret is configured' if closed else ''}."""
+    r = {call}, json={payload})
+    assert 400 <= r.status_code < 500, f"accepted without a signature: {{r.status_code}} {{r.text[:200]}}"
+    r = {call}, json={payload}, headers={forged})
+    assert 400 <= r.status_code < 500, f"accepted with a forged signature: {{r.status_code}} {{r.text[:200]}}"
+'''
+        return fn, src, meta
     if cap == "idempotency" and method in ("post", "put"):
         idem = f'''    r_again = {call}{body_arg}{_headers(priv)})
     assert r_again.status_code in (200, 201, 204, 409), f"repeat request failed unexpectedly: {{r_again.status_code}}"

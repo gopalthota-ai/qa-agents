@@ -80,7 +80,7 @@ def test_generated_file_brings_its_own_client_fixture_when_the_project_has_none(
     from plugins.pytest_plugin.generator import harness_conftest
     conv = PytestConventions(app_import="from app.main import app")
     out = harness_conftest(conv)
-    assert "def client():" in out and "return TestClient(app)" in out and "import pytest" in out
+    assert "def client():" in out and "return TestClient(app, raise_server_exceptions=False)" in out and "import pytest" in out
     compile(out, "conftest.py", "exec")
     assert "def client" not in render_file(["def test_a(client):\n    assert client.get('/').status_code < 500\n"], conv, False)
 
@@ -135,3 +135,28 @@ def test_killed_fuzz_run_still_reports_each_operation():
     rs = {r.test_id.split("::")[1]: r for r in _from_progress(job, log, [])}
     assert rs["GET /api/a"].status.value == "PASS" and rs["GET /api/b"].status.value == "FAIL"
     assert "killed while testing" in rs["GET /api/admin/activity"].message
+
+
+def test_model_written_tests_do_not_import_fixtures_from_conftest():
+    from qa_core.orchestration.automation_workflow import _normalize_llm_test
+    _, out = _normalize_llm_test("tests/test_x.py", "from tests.conftest import client\nfrom conftest import qa_test_user\n\ndef test_a(client):\n    assert client\n", "TC-1", {"test_root": "tests"})
+    assert "conftest" not in out and "def test_a(client)" in out
+
+
+def test_signed_endpoints_get_a_forged_signature_test():
+    from plugins._sdk.conventions import PytestConventions
+    from plugins.pytest_plugin import generator as g
+    case = {"id": "TC-1", "title": "R: the secret is not configured → It is rejected (fail closed)", "capability_id": "api_security",
+            "preconditions": ["the secret is not configured"], "requirement_text": "Webhooks must be rejected unless the x-acme-signature header matches."}
+    ep = {"id": "endpoint:POST /hooks", "method": "POST", "path": "/hooks", "path_params": [], "body_model": None}
+    fn, src, _ = g.gen_case(case, ep, [ep], PytestConventions(), "full")
+    assert fn.startswith("test_") and "fails_closed" in fn and '"x-acme-signature": "qa-forged-signature"' in src
+    compile(src, "t.py", "exec")
+
+
+def test_requirement_subject_decides_the_first_endpoint():
+    from qa_core.requirements import subject_first
+    nodes = ["endpoint:POST /api/billing/verify-payment", "symbol:x", "endpoint:POST /api/billing/webhook"]
+    assert subject_first("Razorpay webhooks must be rejected unless the signature matches.", nodes)[0] == "endpoint:POST /api/billing/webhook"
+    assert subject_first("Processing the same webhook event twice must not change anything.", nodes)[0] == "endpoint:POST /api/billing/webhook"
+    assert subject_first("A user can subscribe; it becomes active after the payment signature is verified.", nodes) == nodes
