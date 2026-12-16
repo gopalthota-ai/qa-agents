@@ -33,7 +33,8 @@ class IntelligenceService:
 
     def register(self, product_id: str, repo_root: Path, branch: str | None = None) -> None:
         prods = self.products()
-        prods[product_id] = {"repo_root": str(repo_root.resolve()), "branch": branch}
+        prods[product_id] = {**{k: v for k, v in (prods.get(product_id) or {}).items() if k == "config"},
+                             "repo_root": str(repo_root.resolve()), "branch": branch}
         self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
 
     def unregister(self, product_id: str) -> None:
@@ -70,6 +71,44 @@ class IntelligenceService:
         snap = Indexer(self.store, repo_root, product_id, branch=branch, progress=progress).index()
         prof = refresh_profile(self.workspace, self.store, snap, repo_root.resolve())
         return snap, prof
+
+    # -- products without code yet (requirements only) -------------------------------------------
+    def create_requirements_product(self, product_id: str) -> Snapshot:
+        """A product that starts from its requirements: no repository yet. It gets an empty snapshot so requirement analyses
+        (review, test strategy, designed cases, traceability) work; mapping to code and running tests wait for `attach_repo`."""
+        if product_id in self.products():
+            raise ProductRegistryError(f"product {product_id!r} already exists")
+        placeholder = self.workspace / "products" / product_id / "no-code"
+        placeholder.mkdir(parents=True, exist_ok=True)
+        prods = self.products()
+        prods[product_id] = {"repo_root": str(placeholder.resolve()), "branch": None, "requirements_only": True}
+        self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
+        snap = Indexer(self.store, placeholder, product_id).index()
+        refresh_profile(self.workspace, self.store, snap, placeholder.resolve())
+        return snap
+
+    def is_requirements_only(self, product_id: str) -> bool:
+        return bool(self.products().get(product_id, {}).get("requirements_only"))
+
+    def attach_repo(self, product_id: str, repo_root: Path, branch: str | None = None, progress=None) -> tuple[Snapshot, ProductProfile]:
+        """Give a requirements-only product its code: register the repository (configuration and analyses are kept) and index it."""
+        prods = self.products()
+        if product_id not in prods:
+            raise ProductRegistryError(f"unknown product {product_id!r}")
+        rec = dict(prods[product_id])
+        rec.update({"repo_root": str(repo_root.resolve()), "branch": branch})
+        rec.pop("requirements_only", None)
+        prods[product_id] = rec
+        self._products_file.write_text(yaml.safe_dump(prods, sort_keys=True))
+        snap = Indexer(self.store, repo_root, product_id, branch=branch, progress=progress).index()
+        prof = refresh_profile(self.workspace, self.store, snap, repo_root.resolve())
+        return snap, prof
+
+    def require_code(self, product_id: str, what: str) -> None:
+        """Refuse work that needs source code on a product that has only requirements so far."""
+        if self.is_requirements_only(product_id):
+            raise ProductRegistryError(f"{what} needs the product's code, and {product_id!r} has only requirements so far; "
+                                       f"attach its repository first (`qa product attach {product_id} <path>`, or Attach repository in the web UI)")
 
     def refresh(self, product_id: str, full: bool = False, progress=None) -> Snapshot:
         root = self.repo_root(product_id)

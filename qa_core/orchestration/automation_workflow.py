@@ -325,8 +325,13 @@ def _file_for_test(bundle: Bundle, test_id: str) -> str | None:
 def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: AutomationOptions, gateway=None, progress=None) -> ExecutionReport:
     log = progress or (lambda _m: None)
     prof = get_profile(opts.profile)
+    svc.require_code(pkg.product_id, "Generating and running tests")
     repo_root = svc.repo_root(pkg.product_id)
     snap = svc.store.snapshot(pkg.changeset.head_snapshot_id) if pkg.changeset.head_snapshot_id else svc.latest(pkg.product_id)
+    if pkg.workflow == "feature" and snap is not None and not snap.stats.get("files"):
+        from intelligence.service import ProductRegistryError
+        raise ProductRegistryError(f"analysis {pkg.run_id} was made before the product had code; run the requirements analysis again "
+                                   "now that the repository is attached, then generate tests from the new analysis")
     kernel = build_kernel(svc.workspace / "kernel")
     env = kernel.ctx.environments.get(opts.environment_id)
     edits = EditStore(svc.workspace)

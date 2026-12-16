@@ -80,6 +80,46 @@ def svc_for(p: Principal) -> IntelligenceService:
     return IntelligenceService(ws(p))
 
 
+def _stage(svc: IntelligenceService, product_id: str) -> dict:
+    """Where the product is in its quality journey, for the web UI: requirements -> code -> changes -> tests -> release.
+    Each step says whether it is done, what it found, and whether it is available yet (and why not)."""
+    base = svc.workspace / "products" / product_id
+    pkgs = []
+    for f in sorted((base / "packages").glob("run_*.json"), key=lambda x: x.stat().st_mtime):
+        if f.name.endswith("-test-strategy.json"):
+            continue
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        pkgs.append({"run_id": d.get("run_id"), "workflow": d.get("workflow"), "title": (d.get("changeset") or {}).get("title"),
+                     "has_strategy": bool(d.get("prd_strategy")), "risk": (d.get("risk") or {}).get("level")})
+    feats = [x for x in pkgs if x["workflow"] == "feature"]
+    changes = [x for x in pkgs if x["workflow"] != "feature"]
+    execs = []
+    for f in sorted((base / "executions").glob("exec_*.json"), key=lambda x: x.stat().st_mtime):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        m = d.get("results") or []
+        execs.append({"id": d.get("id"), "package": d.get("package_run_id"), "decision": (d.get("release") or {}).get("decision"),
+                      "passed": sum(1 for r in m if r.get("status") == "PASS"), "total": len(m)})
+    releases = sorted((base / "releases").glob("*.json")) if (base / "releases").is_dir() else []
+    no_code = svc.is_requirements_only(product_id)
+    prof = svc.profile(product_id)
+    return {
+        "requirements_only": no_code,
+        "requirements": {"done": bool(feats), "count": len(feats), "latest": feats[-1] if feats else None},
+        "code": {"done": not no_code, "endpoints": prof.endpoints if prof and not no_code else 0, "tests": prof.tests if prof and not no_code else 0},
+        "changes": {"done": bool(changes), "count": len(changes), "latest": changes[-1] if changes else None,
+                    "blocked": "attach the code first" if no_code else None},
+        "testing": {"done": bool(execs), "count": len(execs), "latest": execs[-1] if execs else None,
+                    "blocked": "attach the code first" if no_code else (None if pkgs else "analyse a PRD or a change first")},
+        "release": {"done": bool(releases), "count": len(releases), "blocked": "run tests first" if not execs else None},
+    }
+
+
 def _product(svc: IntelligenceService, product_id: str) -> Path:
     try:
         return svc.repo_root(product_id)
@@ -142,6 +182,7 @@ class OnboardIn(BaseModel):
     repo_url: str | None = None
     path: str | None = None
     branch: str | None = None
+    requirements_only: bool = False    # no code yet: start from PRDs, attach the repository later
 
 
 @app.get("/api/v1/products")
@@ -153,7 +194,7 @@ def products(p: Annotated[Principal, Depends(principal)]) -> list[dict]:
             continue
         prof = svc.profile(pid)
         snap = svc.latest(pid)
-        out.append({"id": pid, "branch": rec.get("branch"), "snapshot": snap.id if snap else None, "sha": snap.sha if snap else None,
+        out.append({"id": pid, "requirements_only": bool(rec.get("requirements_only")), "branch": rec.get("branch"), "snapshot": snap.id if snap else None, "sha": snap.sha if snap else None,
                     "frameworks": prof.frameworks if prof else [], "endpoints": prof.endpoints if prof else None, "tenancy": prof.tenancy if prof else None})
     return out
 
@@ -163,6 +204,14 @@ def onboard(body: OnboardIn, p: Annotated[Principal, Depends(writer)]) -> dict:
     if not PRODUCT_ID.match(body.product_id):
         raise HTTPException(400, "product_id: letters, digits, dot, dash, underscore")
     w = ws(p)
+    if body.requirements_only:
+        if body.repo_url or body.path:
+            raise HTTPException(400, "a requirements-only product has no repository; leave repo_url and path empty")
+        try:
+            IntelligenceService(w).create_requirements_product(body.product_id)
+        except ProductRegistryError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"product_id": body.product_id, "requirements_only": True, "status": "succeeded"}
     if body.repo_url:
         u = urllib.parse.urlsplit(body.repo_url)
         if u.scheme != "https" or (u.hostname or "") not in GIT_HOSTS or u.username or u.password:
@@ -194,12 +243,46 @@ def onboard(body: OnboardIn, p: Annotated[Principal, Depends(writer)]) -> dict:
     return jobs.submit(w, "onboard", run, body.model_dump())
 
 
+@app.post("/api/v1/products/{product_id}/attach", status_code=202)
+def attach_repository(product_id: str, body: OnboardIn, p: Annotated[Principal, Depends(writer)]) -> dict:
+    """Give a requirements-only product its code (repo_url or local path, as for onboarding). Configuration and analyses are kept."""
+    w = ws(p)
+    svc = IntelligenceService(w)
+    _product(svc, product_id)
+    if body.repo_url:
+        u = urllib.parse.urlsplit(body.repo_url)
+        if u.scheme != "https" or (u.hostname or "") not in GIT_HOSTS or u.username or u.password:
+            raise HTTPException(400, f"repo_url must be https on an allowed host ({sorted(GIT_HOSTS)}) without credentials")
+        dest = w / "repos" / product_id
+    elif body.path:
+        if os.environ.get("QA_API_ALLOW_LOCAL_PATHS") != "1":
+            raise HTTPException(403, "attaching by local path is disabled on this server; use repo_url")
+        dest = Path(body.path).expanduser().resolve()
+        if not (dest / ".git").exists():
+            raise HTTPException(400, "path is not a git repository")
+    else:
+        raise HTTPException(400, "repo_url or path is required")
+
+    def run(log):
+        if body.repo_url and not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            log(f"cloning {body.repo_url}")
+            args = ["git", "clone", "--quiet", "--no-tags", *(["--branch", body.branch] if body.branch else []), body.repo_url, str(dest)]
+            subprocess.run(args, check=True, capture_output=True, timeout=900, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        log("indexing")
+        snap, prof = IntelligenceService(w).attach_repo(product_id, dest, body.branch, progress=lambda m: log(str(m)))
+        return {"product_id": product_id, "snapshot": snap.id, "files": snap.stats.get("files"), "endpoints": prof.endpoints}
+
+    return jobs.submit(w, "attach", run, {"product_id": product_id, **body.model_dump()})
+
+
 @app.get("/api/v1/products/{product_id}")
 def product(product_id: str, p: Annotated[Principal, Depends(principal)]) -> dict:
     svc = svc_for(p)
     _product(svc, product_id)
     prof = svc.profile(product_id)
-    return {"id": product_id, "profile": json.loads(prof.model_dump_json()) if prof else None, "config": svc.product_config(product_id)}
+    return {"id": product_id, "requirements_only": svc.is_requirements_only(product_id), "profile": json.loads(prof.model_dump_json()) if prof else None,
+            "config": svc.product_config(product_id), "stage": _stage(svc, product_id)}
 
 
 @app.put("/api/v1/products/{product_id}/config/{key}")
@@ -398,6 +481,7 @@ class AutomateIn(BaseModel):
     enable: list[str] = Field(default_factory=list)
     approve_disruptive_by: str | None = None
     mode: str = "skeleton"
+    use_llm: bool = True
 
 
 @app.post("/api/v1/products/{product_id}/automation", status_code=202)
@@ -415,7 +499,11 @@ def automate(product_id: str, body: AutomateIn, p: Annotated[Principal, Depends(
                                  mode=body.mode, profile="quick")
         from qa_core.model_gateway import gateway_if_reachable
 
-        rep = run_automation(svc, load_package(pkg_path), opts, gateway=gateway_if_reachable(), progress=log)
+        try:
+            svc.require_code(product_id, "Generating and running tests")
+        except ProductRegistryError as e:
+            raise RuntimeError(str(e)) from e
+        rep = run_automation(svc, load_package(pkg_path), opts, gateway=gateway_if_reachable(body.use_llm), progress=log)
         write_report(rep, svc.workspace / "products" / product_id / "executions")
         return {"execution": rep.id, "metrics": rep.metrics, "release": rep.release.decision if rep.release else None}
 

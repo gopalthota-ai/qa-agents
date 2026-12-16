@@ -235,7 +235,7 @@ def _n_package(s: _S) -> dict:
         from qa_core import prd_strategy
         existing = [d.test_id for d in s["regression"].decisions if d.decision.value in ("RUN", "REVIEW", "UPDATE", "EXPAND") and not d.test_id.startswith("proposed:")]
         prd = prd_strategy.build(cs.title, s["requirements"], s["cases"], s.get("traceability", []), list((s.get("requirement_review") or {}).get("questions", [])),
-                                 s["matrix"].decisions, existing)
+                                 s["matrix"].decisions, existing, no_code=s["svc"].is_requirements_only(s["product_id"]))
     pkg = QualityPackage(product_id=s["product_id"], workflow=s["workflow"], profile=s["profile"].name, changeset=cs,
                          impact_summary={"endpoints": [e.node.id for e in imp.endpoints], "tests": [t.node.id for t in imp.tests], "tables": [t.node.id for t in imp.tables],
                                          "boundaries": imp.boundaries, "flags": imp.flags, "symbols": len([i for i in imp.impacted if i.node.type == NodeType.SYMBOL]),
@@ -268,6 +268,7 @@ def build_graph():
 def run_change_workflow(svc: IntelligenceService, product_id: str, base_ref: str, head_ref: str | None = None, profile: str = "standard",
                         gateway=None, title: str = "", description: str = "", workflow: str = "change", target_versions: list[str] | None = None,
                         diff_text: str | None = None) -> QualityPackage:
+    svc.require_code(product_id, "Analysing a code change")
     root = svc.repo_root(product_id)
     ex = ChangeExtractor(svc.store, root, product_id)
     cs = ex.from_range(base_ref, head_ref, title=title, description=description)

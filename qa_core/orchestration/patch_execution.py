@@ -109,6 +109,7 @@ def apply_fix(root: Path, wt: Path, *, base_ref: str, head_ref: str | None, comm
 
 
 def run_patch(svc: IntelligenceService, product_id: str, opts: PatchOptions, gateway=None, progress=None) -> PatchReport:
+    svc.require_code(product_id, "A patch workflow")
     log = progress or (lambda _m: None)
     root = svc.repo_root(product_id)
     kernel = build_kernel(svc.workspace / "kernel", with_docker=False)
