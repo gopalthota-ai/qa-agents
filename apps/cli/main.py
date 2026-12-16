@@ -166,6 +166,22 @@ def product_onboard(path: Path, product: str | None = None, branch: str | None =
         console.print(f"  [yellow]blind spot[/yellow] {b.kind}: {b.detail}")
 
 
+@product_app.command("create")
+def product_create(product: str) -> None:
+    """Start a product from its requirements, before there is code: analyse PRDs now (`qa feature analyze`), attach the repository later."""
+    _svc().create_requirements_product(product)
+    console.print(f"created {product} (requirements only). Next: qa feature analyze {product} <prd.pdf|.docx|.md> --out out/ ; "
+                  f"when code exists: qa product attach {product} <path>")
+
+
+@product_app.command("attach")
+def product_attach(product: str, path: Path, branch: str | None = None) -> None:
+    """Attach a repository to a product created from requirements; its configuration and earlier analyses are kept."""
+    snap, prof = _svc().attach_repo(product, path, branch, progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    console.print(_scores_table(snap))
+    console.print(f"profile: {prof.name} · {prof.endpoints} endpoints · {prof.tests} tests. Run the requirements analysis again to map it to this code.")
+
+
 @product_app.command("refresh")
 def product_refresh(product: str, full: bool = False) -> None:
     """Incremental re-index (changed files + dependants). --full re-analyzes everything."""
@@ -179,7 +195,8 @@ def product_list() -> None:
     t = Table(title="products"); t.add_column("id"); t.add_column("repo"); t.add_column("snapshots"); t.add_column("latest sha")
     for pid, meta in svc.products().items():
         snaps = svc.store.list_snapshots(pid)
-        t.add_row(pid, meta["repo_root"], str(len(snaps)), snaps[-1].sha[:12] if snaps else "-")
+        t.add_row(pid, "(requirements only, no code yet)" if meta.get("requirements_only") else meta["repo_root"], str(len(snaps)),
+                  snaps[-1].sha[:12] if snaps else "-")
     console.print(t)
 
 
@@ -631,13 +648,13 @@ def change_analyze(product: str, base: str = "origin/main", head: str | None = N
 
 @feature_app.command("analyze")
 def feature_analyze(product: str, doc: Path, profile: str = "standard", no_llm: bool = False, out: Path | None = None, title: str | None = None) -> None:
-    """Analyze a requirement document (Markdown/PDF) against the product graph and write the quality package."""
+    """Analyze a requirement document (Markdown, text, PDF or Word) and write the quality package, with its test strategy."""
     from qa_core.orchestration import run_feature_workflow
 
     pkg = run_feature_workflow(_svc(), product, doc, profile=profile, gateway=_gateway(no_llm), title=title)
     _emit(pkg, out, product)
     for r in pkg.requirements[:15]:
-        console.print(f"  {r.id} [{r.kind}] {r.text[:90]} -> {', '.join(r.mapped_nodes) or 'unmapped'}{'  ⚠ ' + '; '.join(r.ambiguities) if r.ambiguities else ''}")
+        console.print(f"  {r.id} [{r.kind}] {r.text[:90]} -> {', '.join(r.mapped_nodes) or ('no code yet' if _svc().is_requirements_only(product) else 'unmapped')}{'  ⚠ ' + '; '.join(r.ambiguities) if r.ambiguities else ''}")
 
 
 

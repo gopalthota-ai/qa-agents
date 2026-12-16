@@ -57,7 +57,7 @@ function App() {
   if (top === "p" && pid && sub === "packages" && id) page = <PackageView pid={pid} run={id} />;
   else if (top === "p" && pid && sub === "executions" && id) page = <ExecutionView pid={pid} id={id} />;
   else if (top === "p" && pid && sub === "releases" && id) page = <ReleaseView pid={pid} id={id} />;
-  else if (top === "p" && pid) page = <Product pid={pid} tab={sub || "overview"} canWrite={who.role !== "viewer"} />;
+  else if (top === "p" && pid) page = <Product pid={pid} tab={sub || "start"} canWrite={who.role !== "viewer"} />;
   else if (top === "waivers") page = <Waivers who={who} />;
   else if (top === "jobs") page = <Jobs />;
   else if (top === "benchmarks") page = <Benchmarks />;

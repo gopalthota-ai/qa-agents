@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { api } from "../api";
-import { Badge, Bullets, Card, ErrorLine, Table, nice, useApi } from "../ui";
+import { api, post } from "../api";
+import { Badge, Bullets, Card, ErrorLine, JobRunner, Table, nice, useApi } from "../ui";
 
 const ORDER = ["MANDATORY", "RECOMMENDED", "CONDITIONAL", "UNKNOWN", "NOT_APPLICABLE"];
 const PLAIN: Record<string, string> = {
@@ -49,6 +49,8 @@ export function PackageView({ pid, run }: { pid: string; run: string }) {
     <>
       <h1>{p.changeset?.title || run}</h1>
       <p className="muted"><a href={`#/p/${pid}/changes`}>← {pid}</a> · {p.workflow} analysis · {(p.generated_at || "").slice(0, 16).replace("T", " ")}</p>
+
+      <RunTests pid={pid} run={run} />
 
       {p.workflow === "feature" && <RequirementSections p={p} />}
 
@@ -293,6 +295,42 @@ function PrdStrategyCard({ st, reqs, pid, run }: { st: any; reqs: any[]; pid: st
           <Bullets items={[`Automated: ${(st.automated || []).join(", ")}`, ...(st.manual || []).map((m: string) => `Manual: ${m}`)]} />
         </div>
       </div>
+    </Card>
+  );
+}
+
+
+function RunTests({ pid, run }: { pid: string; run: string }) {
+  const info = useApi<any>(`/products/${pid}`);
+  const [useLlm, setUseLlm] = useState(false);
+  const [fuzz, setFuzz] = useState(true);
+  const [done, setDone] = useState<any>(null);
+  if (!info.data) return null;
+  if (info.data.requirements_only) {
+    return (
+      <Card title="Generate and run tests">
+        <p className="muted">This product has no code yet, so tests can't be generated or run. Use the test strategy and test cases below to plan the work;
+          attach the repository on the <a href={`#/p/${pid}/start`}>Start here</a> tab when code exists, then analyse the PRD again.</p>
+      </Card>
+    );
+  }
+  return (
+    <Card title="Generate and run tests">
+      <p>Turns this analysis's test cases into automated tests, runs them with the product's existing tests in an isolated sandbox (a throwaway
+        database, outside services stubbed), and sorts every failure into product defects, test problems and missing data.</p>
+      <div className="form">
+        <label><input type="checkbox" checked={fuzz} onChange={(e) => setFuzz(e.target.checked)} /> Also fuzz the API (slower)</label>
+        <label title="Let the AI model write tests no template covers and repair failing ones (slower)">
+          <input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> Use AI models
+        </label>
+      </div>
+      <JobRunner
+        label="Generate and run tests"
+        start={() => post(`/products/${pid}/automation`, { package: run, mode: "full", use_llm: useLlm,
+          plugins: ["pytest", "vitest", ...(fuzz ? ["schemathesis"] : [])], enable: fuzz ? ["schemathesis"] : [] })}
+        onDone={(j) => setDone(j?.result)}
+      />
+      {done?.execution && <p>Done: <a href={`#/p/${pid}/executions/${done.execution}`}>open the results</a> · release <Badge v={done.release} /></p>}
     </Card>
   );
 }

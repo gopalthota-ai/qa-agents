@@ -2,27 +2,129 @@ import { useState } from "react";
 import { post } from "../api";
 import { Badge, Bullets, Card, ErrorLine, JobRunner, Table, nice, short, useApi } from "../ui";
 
-const TABS = ["overview", "requirements", "changes", "executions", "releases", "defects", "patches"];
+const TABS: [string, string][] = [
+  ["start", "Start here"], ["requirements", "Requirements (PRD)"], ["overview", "Product & strategy"], ["changes", "Code changes"],
+  ["executions", "Test runs"], ["releases", "Releases"], ["defects", "Defects"], ["patches", "Patches"],
+];
+const NEEDS_CODE = new Set(["changes", "executions", "patches"]);
 
 export function Product({ pid, tab, canWrite }: { pid: string; tab: string; canWrite: boolean }) {
+  const info = useApi<any>(`/products/${pid}`);
+  const noCode = !!info.data?.requirements_only;
   return (
     <>
-      <h1>{pid}</h1>
+      <h1>{pid} {noCode && <span className="badge info">requirements stage · no code yet</span>}</h1>
       <div className="tabs">
-        {TABS.map((t) => (
-          <a key={t} href={`#/p/${pid}/${t}`} className={t === tab ? "active" : ""}>
-            {t}
+        {TABS.map(([t, label]) => (
+          <a key={t} href={`#/p/${pid}/${t}`} className={`${t === tab ? "active" : ""} ${noCode && NEEDS_CODE.has(t) ? "waiting" : ""}`}
+            title={noCode && NEEDS_CODE.has(t) ? "Available once the code is attached" : ""}>
+            {label}
           </a>
         ))}
       </div>
-      {tab === "overview" && <Overview pid={pid} />}
-      {tab === "requirements" && <Requirements pid={pid} canWrite={canWrite} />}
-      {tab === "changes" && <Changes pid={pid} canWrite={canWrite} />}
-      {tab === "executions" && <Executions pid={pid} />}
-      {tab === "releases" && <Releases pid={pid} canWrite={canWrite} />}
-      {tab === "defects" && <Defects pid={pid} canWrite={canWrite} />}
-      {tab === "patches" && <Patches pid={pid} canWrite={canWrite} />}
+      {noCode && NEEDS_CODE.has(tab) ? (
+        <Card title="This needs the code">
+          <p>{TABS.find(([t]) => t === tab)?.[1]} work from the product's code, and {pid} has only requirements so far.</p>
+          <AttachRepo pid={pid} canWrite={canWrite} onDone={info.reload} />
+        </Card>
+      ) : (
+        <>
+          {tab === "start" && <Journey pid={pid} canWrite={canWrite} info={info.data} reload={info.reload} />}
+          {tab === "overview" && (noCode ? <NoCodeOverview pid={pid} canWrite={canWrite} reload={info.reload} /> : <Overview pid={pid} />)}
+          {tab === "requirements" && <Requirements pid={pid} canWrite={canWrite} />}
+          {tab === "changes" && <Changes pid={pid} canWrite={canWrite} />}
+          {tab === "executions" && <Executions pid={pid} />}
+          {tab === "releases" && <Releases pid={pid} canWrite={canWrite} />}
+          {tab === "defects" && <Defects pid={pid} canWrite={canWrite} />}
+          {tab === "patches" && <Patches pid={pid} canWrite={canWrite} />}
+        </>
+      )}
     </>
+  );
+}
+
+function AttachRepo({ pid, canWrite, onDone }: { pid: string; canWrite: boolean; onDone: () => void }) {
+  const [f, setF] = useState({ repo_url: "", path: "", branch: "" });
+  if (!canWrite) return <p className="muted">Ask someone with write access to attach the repository.</p>;
+  return (
+    <>
+      <p>Attach the repository when code exists. Your requirement analyses and settings are kept; run an analysis again to map it to the code.</p>
+      <div className="form">
+        <input placeholder="https://github.com/org/repo" value={f.repo_url} onChange={(e) => setF({ ...f, repo_url: e.target.value })} />
+        <input placeholder="or a local path (self-hosted only)" value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })} />
+        <input placeholder="branch (optional)" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} />
+      </div>
+      <JobRunner label="Attach repository" start={() => post(`/products/${pid}/attach`, { product_id: pid, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })}
+        onDone={onDone} />
+    </>
+  );
+}
+
+function NoCodeOverview({ pid, canWrite, reload }: { pid: string; canWrite: boolean; reload: () => void }) {
+  return (
+    <>
+      <Card title="No code yet">
+        <p>At the requirements stage the test strategy is made per PRD: open an analysis in <a href={`#/p/${pid}/requirements`}>Requirements (PRD)</a>.
+          Once the code is attached, this page shows what qa-agents understood about it and a strategy for the whole product.</p>
+      </Card>
+      <Card title="Attach the code"><AttachRepo pid={pid} canWrite={canWrite} onDone={reload} /></Card>
+    </>
+  );
+}
+
+function Step({ n, title, what, state, result, action, children }: {
+  n: number; title: string; what: string; state: "done" | "next" | "waiting"; result?: React.ReactNode; action?: React.ReactNode; children?: React.ReactNode;
+}) {
+  const label = { done: "done", next: "do this next", waiting: "not yet" }[state];
+  return (
+    <div className={`step ${state}`}>
+      <div className="num">{state === "done" ? "✓" : n}</div>
+      <div className="body">
+        <h3>{title} <span className={`badge ${state === "done" ? "ok" : state === "next" ? "info" : "muted"}`}>{label}</span></h3>
+        <p className="muted">{what}</p>
+        {result && <div className="result">{result}</div>}
+        {action && <div className="action">{action}</div>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Journey({ pid, canWrite, info, reload }: { pid: string; canWrite: boolean; info: any; reload: () => void }) {
+  const st = info?.stage;
+  if (!st) return <p className="muted">Loading…</p>;
+  const req = st.requirements, ch = st.changes, te = st.testing, rel = st.release;
+  const firstNext = !req.done && st.requirements_only ? 1 : !st.code.done ? 2 : !ch.done && !req.done ? 3 : !te.done ? 4 : !rel.done ? 5 : 0;
+  const state = (n: number, done: boolean, blocked?: string | null) => (done ? "done" : blocked ? "waiting" : n === firstNext ? "next" : "waiting") as any;
+  const go = (tab: string, label: string) => <a className="button" href={`#/p/${pid}/${tab}`}>{label}</a>;
+  return (
+    <Card title="Quality at every stage">
+      <p>Use whichever steps fit where the product is today. Each one works on its own; together they take you from a requirements document to a
+        release decision backed by test evidence.</p>
+      <div className="journey">
+        <Step n={1} title="Requirements (PRD stage)" state={state(1, req.done)}
+          what="Upload a PRD or specification (PDF, Word, Markdown). You get a review of each requirement with acceptance criteria, questions for the author, a test strategy and test cases."
+          result={req.latest && <>{req.count} analys{req.count === 1 ? "is" : "es"} · latest: <a href={`#/p/${pid}/packages/${req.latest.run_id}`}>{req.latest.title || req.latest.run_id}</a>{req.latest.has_strategy && " (with test strategy)"}</>}
+          action={go("requirements", req.done ? "Analyse another PRD" : "Analyse a PRD")} />
+        <Step n={2} title="Connect the code" state={state(2, st.code.done)}
+          what="When code exists, connect the repository. qa-agents maps requirements to the code, finds existing tests and writes a strategy for the whole product."
+          result={st.code.done && <>{st.code.endpoints} API endpoints and {st.code.tests} tests found · <a href={`#/p/${pid}/overview`}>product strategy</a></>}>
+          {!st.code.done && <AttachRepo pid={pid} canWrite={canWrite} onDone={reload} />}
+        </Step>
+        <Step n={3} title="Coding stage: changes and pull requests" state={state(3, ch.done, ch.blocked)}
+          what="For each pull request or set of commits: what it affects, how risky it is, which kinds of testing it needs, which existing tests to run and which to add."
+          result={ch.blocked ? <span className="muted">Waiting: {ch.blocked}.</span> : ch.latest && <>{ch.count} analys{ch.count === 1 ? "is" : "es"} · latest: <a href={`#/p/${pid}/packages/${ch.latest.run_id}`}>{ch.latest.title || ch.latest.run_id}</a> (risk {ch.latest.risk})</>}
+          action={!ch.blocked && go("changes", "Analyse a change")} />
+        <Step n={4} title="Testing: generate and run tests" state={state(4, te.done, te.blocked)}
+          what="From any analysis, generate tests and run them in an isolated sandbox: results, failures sorted into product defects and test problems, and evidence."
+          result={te.blocked ? <span className="muted">Waiting: {te.blocked}.</span> : te.latest && <>{te.count} run{te.count === 1 ? "" : "s"} · latest: <a href={`#/p/${pid}/executions/${te.latest.id}`}>{te.latest.passed} of {te.latest.total} passed</a> · <Badge v={te.latest.decision} /></>}
+          action={!te.blocked && <span className="muted">Open an analysis and choose <strong>Generate and run tests</strong>.</span>} />
+        <Step n={5} title="Release decision" state={state(5, rel.done, rel.blocked)}
+          what="Decide whether a build is ready from the evidence: required checks, stale or missing results, waivers."
+          result={rel.blocked ? <span className="muted">Waiting: {rel.blocked}.</span> : rel.done && <>{rel.count} assessment{rel.count === 1 ? "" : "s"}</>}
+          action={!rel.blocked && go("releases", "Assess a release")} />
+      </div>
+    </Card>
   );
 }
 

@@ -63,3 +63,20 @@ textarea.doc { width: 100%; box-sizing: border-box; margin: 8px 0; font-family: 
 .req:first-child { border-top: 0; }
 .req p { margin: 4px 0 8px; }
 .rejected { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; font-size: 0.85rem; }
+
+.tabs a.waiting { opacity: .55; }
+.choice { display: flex; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+.choice label { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; min-width: 240px; }
+.choice label.on { border-color: var(--info); }
+.choice input { display: none; }
+.journey { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.step { display: flex; gap: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.step.next { border-color: var(--info); }
+.step.done { opacity: .9; }
+.step .num { flex: 0 0 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; background: var(--line); }
+.step.done .num { background: rgba(47,191,113,.2); color: var(--ok); }
+.step.next .num { background: rgba(74,168,255,.2); color: var(--info); }
+.step h3 { margin: 2px 0 4px; }
+.step .body { flex: 1; }
+.step .result, .step .action { margin-top: 6px; }
+a.button { display: inline-block; padding: 6px 12px; border-radius: 8px; background: var(--info); color: #fff; text-decoration: none; font-weight: 600; }

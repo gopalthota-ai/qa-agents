@@ -82,8 +82,9 @@ def _framework(test_ids: list[str]) -> str | None:
 
 
 def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: list[RequirementTrace], doc_questions: list[str],
-          decisions: list[Any], existing_tests: list[str]) -> PrdStrategy:
-    dec = {d.capability_id: (d.model_dump() if hasattr(d, "model_dump") else d) for d in decisions}
+          decisions: list[Any], existing_tests: list[str], no_code: bool = False) -> PrdStrategy:
+    """`no_code`: the product has only requirements so far; tools and endpoints are left for when its code is attached."""
+    dec = {} if no_code else {d.capability_id: (d.model_dump() if hasattr(d, "model_dump") else d) for d in decisions}
     testable = [r for r in reqs if r.testable is not False]
     untestable = [r for r in reqs if r.testable is False]
     framework = _framework(existing_tests)
@@ -177,6 +178,8 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     eps = sorted({lk.target.split(":", 1)[1] for t in traces for lk in t.links
                   if lk.kind == "code" and lk.target.startswith("endpoint:") and t.requirement_id in text_of
                   and req_mod.relevance(text_of[t.requirement_id], re.sub(r"[/_{}-]+", " ", lk.target.split(":", 1)[1]))[0] == "RELEVANT"})
+    if no_code:
+        scope_in.append("no code yet: the API and existing tests are mapped once the repository is attached")
     if eps:
         scope_in.append("the API they map to: " + ", ".join(eps[:12]) + (f" and {len(eps) - 12} more" if len(eps) > 12 else ""))
     scope_out = []
@@ -203,7 +206,8 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
 
     # entry and exit
     questions = [*doc_questions, *[f"{r.id}: {q}" for r in reqs for q in r.questions]]
-    entry = ["the build is deployed to the test environment", "test data and stubs are in place"]
+    entry = (["the code is written and the repository is attached, so tests can be mapped and generated"] if no_code else []) + \
+        ["the build is deployed to the test environment", "test data and stubs are in place"]
     if questions:
         entry.append(f"the {len(questions)} open question{'s are' if len(questions) != 1 else ' is'} answered, or accepted as assumptions")
     p1 = sorted({rid for a in approach if a.priority == "P1" for rid in a.requirement_ids})
@@ -222,7 +226,8 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
                + (f", {len(untestable)} not testable as written" if untestable else "")
                + (f", {len(questions)} open question{'s' if len(questions) != 1 else ''}" if questions else "") + ". "
                f"{len(approach)} kinds of testing; {covered} of {len(reqs)} requirements already have relevant test cases"
-               + (f"; not covered yet: {', '.join(not_covered)}" if not_covered else "") + ".")
+               + (f"; not covered yet: {', '.join(not_covered)}" if not_covered else "") + "."
+               + (" No code yet: this is the plan to build the tests from once the code exists." if no_code else ""))
     return PrdStrategy(summary=summary, risk_level=level, risk_areas=areas, objectives=objectives, scope_in=scope_in, scope_out=scope_out,
                        open_questions=questions, approach=approach, risks=risks, matrix=matrix, test_data=data, environments=envs,
                        entry_criteria=entry, exit_criteria=exit_, automated=automated, manual=manual,
