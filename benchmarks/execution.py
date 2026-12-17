@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from benchmarks.harness import REPO, load_scenarios, run_scenario
-from execution.classifier import classify
+from execution.classifier import Evidence, classify
 from execution.repair import check_repair
 from qa_core.schemas import ExecutionResult, FailureClass, StepStatus
 
@@ -187,7 +187,9 @@ def run_classifier_benchmark(folder: Path, maturity: str = "alpha") -> dict[str,
     rows, confusion = [], {}
     for c in cases:
         res = ExecutionResult(job_id="j", test_id=c.get("test_id", "test:tests/test_x.py::test_x"), status=StepStatus(c.get("status", "FAIL")), message=c["message"])
-        got = classify(res, generated=bool(c.get("generated", False)), policy_test=bool(c.get("policy", False)), exit_code=c.get("exit_code"), stderr=c.get("stderr", "")).failure_class
+        ev = Evidence(test_source=c.get("test_source"), identity_valid=c.get("identity_valid"), fresh_data=c.get("fresh_data"), tests_started=c.get("tests_started"))
+        got = classify(res, generated=bool(c.get("generated", False)), policy_test=bool(c.get("policy", False)), exit_code=c.get("exit_code"), stderr=c.get("stderr", ""),
+                       evidence=ev).failure_class
         want = FailureClass(c["expected"])
         rows.append({"id": c["id"], "expected": want.value, "got": got.value, "ok": got == want})
         confusion[(want.value, got.value)] = confusion.get((want.value, got.value), 0) + 1

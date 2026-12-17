@@ -12,7 +12,7 @@ from typing import Any
 
 from agents import roles
 from agents.base import AgentContext, digest
-from execution.classifier import classify, classify_with_model
+from execution.classifier import IDENTITY_USED, Evidence, classify, classify_with_model
 from execution.defects import draft_defects, render_defect
 from execution.edits import EditStore
 from execution.repair import check_repair
@@ -563,18 +563,31 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
         except ValueError:
             exit_code = None
     final: list[ExecutionResult] = []
+    # evidence shared by every result of this job (see execution/classifier.Evidence)
+    fresh_data = any(d.get("kind") == "db" for d in (plan.get("dependencies") or []))
+    tests_started = any(r.test_id.startswith("test:") or "::" in r.test_id for r in results)
+    identity_valid = None
+    for r in results:
+        if r.status == StepStatus.PASS:
+            fn = _function_source(bundle, r.test_id)
+            if fn and IDENTITY_USED.search(fn):
+                identity_valid = True
+                break
     for r in results:
         meta = _test_id_candidates(bundle.tests, r.test_id)
         generated = meta is not None
         src_path = _file_for_test(bundle, r.test_id) if generated else None
         source = bundle.files.get(src_path) if src_path else None
-        c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "")
-        if c.failure_class == FailureClass.UNKNOWN and r.status != StepStatus.PASS:
+        ev = Evidence(test_source=_function_source(bundle, r.test_id) if generated else None, identity_valid=identity_valid,
+                      fresh_data=fresh_data if plugin.meta.id == "pytest" else None, tests_started=tests_started)
+        c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "",
+                     evidence=ev)
+        if c.failure_class in (FailureClass.UNKNOWN, FailureClass.INCONCLUSIVE) and r.status != StepStatus.PASS:
             c = classify_with_model(ctx, c, r, source)
         if r.status != StepStatus.PASS:
             report.classifications.append(c)
-        # bounded repair for test defects in generated files
-        if c.failure_class == FailureClass.TEST_DEFECT and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
+        # bounded repair only for test mistakes the evidence confirms: a suspected or inconclusive failure is never "repaired" away
+        if c.failure_class == FailureClass.TEST_DEFECT and c.confirmed and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
             r, repaired = _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, r, src_path, source, ctx, digest_text, opts, report, cap_of_job, log)
             if repaired:
                 evs = kernel.ctx.evidence.for_job(r.job_id)
@@ -584,6 +597,27 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
         report.verifier.append(v)
         final.append(r)
     return final
+
+
+def _function_source(bundle: Bundle, test_id: str) -> str | None:
+    """Source of one test function (or method) from the bundle, by its pytest node id; None when it is not a generated test."""
+    path = _file_for_test(bundle, test_id)
+    src = bundle.files.get(path) if path else None
+    if not src:
+        return None
+    name = test_id.split("::")[-1].split("[")[0]
+    lines = src.splitlines()
+    for i, ln in enumerate(lines):
+        m = re.match(r"(\s*)(?:async\s+)?def " + re.escape(name) + r"\b", ln)
+        if m:
+            indent = len(m.group(1))
+            body = [ln]
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent and not nxt.lstrip().startswith((")", "]", "}")):
+                    break
+                body.append(nxt)
+            return "\n".join(body)
+    return None
 
 
 def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_path, source, ctx, digest_text, opts, report, cap_of_job, log):

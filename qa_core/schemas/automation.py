@@ -20,6 +20,10 @@ class FailureClass(StrEnum):
     INFRASTRUCTURE_FAILURE = "INFRASTRUCTURE_FAILURE"
     FLAKY = "FLAKY"
     UNKNOWN = "UNKNOWN"
+    SUSPECTED_PRODUCT_DEFECT = "SUSPECTED_PRODUCT_DEFECT"   # evidence points at the product, but the cause is not established: triage
+    CONTRACT_MISMATCH = "CONTRACT_MISMATCH"                 # the API answers differently from its own description (undocumented status, schema drift)
+    SPECIFICATION_GAP = "SPECIFICATION_GAP"                 # the requirement does not say what should happen, so pass/fail cannot be decided
+    INCONCLUSIVE = "INCONCLUSIVE"                           # the evidence needed to decide is missing; never treated as pass or as a test mistake
 
 
 class FailureClassification(QAModel):
@@ -30,6 +34,8 @@ class FailureClassification(QAModel):
     signals: list[str] = Field(default_factory=list)   # which deterministic rules fired
     source: str = "rules"                               # rules | model | human
     message: str = ""
+    evidence: list[str] = Field(default_factory=list)  # the facts that were checked to reach this class, in plain words
+    confirmed: bool = False                             # the cause is established by evidence (repairs run only on confirmed test mistakes)
 
 
 class TestEditKind(StrEnum):
