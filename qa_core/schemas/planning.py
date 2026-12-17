@@ -153,20 +153,75 @@ class RequirementTrace(QAModel):
     note: str = ""
 
 
+class PrdReason(QAModel):
+    """Why one requirement calls for a kind of testing: its own words, what could go wrong, and what that would cost."""
+    requirement_id: str
+    quote: str = ""          # the requirement's words that call for this kind of testing
+    signal: str = ""         # the word or fact that was recognised in them
+
+
 class PrdApproach(QAModel):
-    """One kind of testing in a PRD test strategy, with the requirements that call for it."""
+    """One kind of testing in a PRD test strategy, with the requirements that call for it and why."""
     kind: str
     proves: str
     how: str
     priority: str = "P2"
     requirement_ids: list[str] = Field(default_factory=list)
     automated: bool = True
+    risk: str = ""           # what could go wrong without this kind of testing
+    impact: str = ""         # what it would cost if it reached users
+    reasons: list[PrdReason] = Field(default_factory=list)
+    priority_why: str = ""
+
+
+class PrdSkipped(QAModel):
+    """A kind of testing the strategy leaves out, and why: so the reader can tell an omission from an oversight."""
+    kind: str
+    reason: str
+    revisit_when: str = ""
 
 
 class PrdRisk(QAModel):
     risk: str
     requirement_ids: list[str] = Field(default_factory=list)
     mitigation: str = ""
+
+
+class SpecialistItem(QAModel):
+    """One row of a specialist's model: a threat, a workload flow, a failure mode, an integrity rule."""
+    title: str
+    detail: str = ""
+    requirement_ids: list[str] = Field(default_factory=list)
+    reference: str = ""      # e.g. "STRIDE: Spoofing · OWASP API2:2023 Broken Authentication"
+    test: str = ""           # the test that covers it
+
+
+class SpecialistTest(QAModel):
+    name: str
+    why: str
+    how: str
+    priority: str = "P2"
+    stage: str = "before release"   # PRD review | development | CI on every change | before release | after release
+
+
+class SpecialistPlan(QAModel):
+    """A specialist test architect's view of the PRD (performance, security, reliability, data integrity, UX, AI quality)."""
+    role: str
+    area: str
+    verdict: Literal["NEEDED", "BASELINE", "NOT_NEEDED"] = "NEEDED"
+    verdict_why: str = ""
+    summary: str = ""
+    findings: list[str] = Field(default_factory=list)          # what the PRD says about this area, quoted with requirement ids
+    model_title: str = ""                                       # "Threat model", "Workload model", "Failure modes"...
+    model: list[SpecialistItem] = Field(default_factory=list)
+    tests: list[SpecialistTest] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)              # questions the architect raises with the product owner
+    environment: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    entry_criteria: list[str] = Field(default_factory=list)
+    exit_criteria: list[str] = Field(default_factory=list)
+    metrics: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
 
 
 class PrdStrategy(QAModel):
@@ -188,6 +243,8 @@ class PrdStrategy(QAModel):
     automated: list[str] = Field(default_factory=list)
     manual: list[str] = Field(default_factory=list)
     case_counts: dict[str, int] = Field(default_factory=dict)
+    not_included: list[PrdSkipped] = Field(default_factory=list)
+    specialists: list[SpecialistPlan] = Field(default_factory=list)
 
 
 class TestCase(QAModel):

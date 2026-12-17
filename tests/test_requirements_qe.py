@@ -154,3 +154,19 @@ def test_prd_strategy_is_written_around_the_requirements():
     assert st.objectives[0].startswith("BL-1: A user can subscribe") and "signature is verified" in st.objectives[0]
     assert any("stub" in d for d in st.test_data) and any("two users" in d for d in st.test_data)
     assert st.matrix["BL-3"] and "Functional (API)" in st.matrix["BL-1"]
+
+
+def test_every_kind_of_testing_says_why_and_omissions_are_explained():
+    from qa_core import prd_strategy
+    from qa_core.orchestration.package import render_prd_strategy  # noqa: F401  (rendering covered by the reference-app test)
+    reqs = R.extract(BILLING, "billing.md")
+    for r in reqs:
+        R.review(r, BILLING)
+    st = prd_strategy.build("Billing", reqs, [], [], [], [], [])
+    idem = next(a for a in st.approach if a.kind == "Idempotency")
+    assert idem.risk and idem.impact and "P1" in idem.priority_why
+    assert idem.reasons[0].requirement_id == "BL-3" and "twice" in idem.reasons[0].quote and idem.reasons[0].signal
+    assert all(a.reasons and all(r.requirement_id in a.requirement_ids for r in a.reasons) for a in st.approach)
+    skipped = {x.kind: x for x in st.not_included}
+    assert "Performance" in skipped and "response times" in skipped["Performance"].reason and skipped["Performance"].revisit_when
+    assert not ({a.kind for a in st.approach} & set(skipped))       # a kind is either in the approach or explained as left out

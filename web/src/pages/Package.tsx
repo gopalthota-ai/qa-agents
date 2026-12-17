@@ -179,6 +179,7 @@ function RequirementSections({ p }: { p: any }) {
       </Card>
 
       {p.prd_strategy && <PrdStrategyCard st={p.prd_strategy} reqs={reqs} pid={p.product_id} run={p.run_id} />}
+      {(p.prd_strategy?.specialists || []).length > 0 && <SpecialistsCard plans={p.prd_strategy.specialists} reqs={reqs} />}
 
       <Card title="Requirement review">
         {reqs.map((r) => (
@@ -266,9 +267,39 @@ function PrdStrategyCard({ st, reqs, pid, run }: { st: any; reqs: any[]; pid: st
 
       <h3>Approach: kinds of testing</h3>
       <Table
-        cols={["Priority", "Kind of testing", "What it proves", "How", "For"]}
-        rows={(st.approach || []).map((a: any) => [<Badge v={a.priority} />, <strong>{a.kind}</strong>, a.proves, a.how, a.requirement_ids.join(", ")])}
+        cols={["Priority", "Kind of testing", "Why it's needed", "How", "For"]}
+        rows={(st.approach || []).map((a: any) => [<Badge v={a.priority} />, <strong>{a.kind}</strong>,
+          <span>Without it: {a.risk || a.proves}</span>, a.how, a.requirement_ids.join(", ")])}
       />
+
+      <h3>Why each kind of testing is needed</h3>
+      <p className="muted">Open one to see the requirement's own words that call for it, what could go wrong without it, and what that would cost.</p>
+      {(st.approach || []).map((a: any) => (
+        <details key={a.kind} className="why">
+          <summary><Badge v={a.priority} /> <strong>{a.kind}</strong>: proves that {a.proves}</summary>
+          <div className="whybody">
+            <strong>The requirements ask for it</strong>
+            <ul className="bullets">
+              {(a.reasons || []).map((r: any) => (
+                <li key={r.requirement_id}><span title={reqs.find((x) => x.id === r.requirement_id)?.text}>{r.requirement_id}</span>
+                  {r.quote ? <>: “{r.quote}”</> : null}{r.signal ? <span className="muted"> ({r.signal})</span> : null}</li>
+              ))}
+            </ul>
+            {a.risk && <><strong>What could go wrong without it</strong><p>{a.risk}.</p></>}
+            {a.impact && <><strong>If that reached users</strong><p>{a.impact}.</p></>}
+            <strong>How it's tested</strong><p>{a.how}.</p>
+            {a.priority_why && <><strong>Priority</strong><p>{a.priority_why}.</p></>}
+          </div>
+        </details>
+      ))}
+
+      {(st.not_included || []).length > 0 && (
+        <>
+          <h3>Not included, and why</h3>
+          <Table cols={["Kind of testing", "Why it's left out", "Add it when"]}
+            rows={st.not_included.map((x: any) => [x.kind, x.reason, x.revisit_when])} />
+        </>
+      )}
 
       <h3>Top risks</h3>
       <Table cols={["Risk", "Requirements", "How the strategy covers it"]} rows={(st.risks || []).map((r: any) => [r.risk, r.requirement_ids.join(", "), r.mitigation])} />
@@ -331,6 +362,62 @@ function RunTests({ pid, run }: { pid: string; run: string }) {
         onDone={(j) => setDone(j?.result)}
       />
       {done?.execution && <p>Done: <a href={`#/p/${pid}/executions/${done.execution}`}>open the results</a> · release <Badge v={done.release} /></p>}
+    </Card>
+  );
+}
+
+
+const VERDICT: Record<string, [string, string]> = {
+  NEEDED: ["bad", "needed"], BASELINE: ["warn", "baseline only"], NOT_NEEDED: ["muted", "not needed for this PRD"],
+};
+
+function SpecialistsCard({ plans, reqs }: { plans: any[]; reqs: any[] }) {
+  const [sel, setSel] = useState(plans.find((x) => x.verdict !== "NOT_NEEDED")?.area || plans[0].area);
+  const sp = plans.find((x) => x.area === sel) || plans[0];
+  const text = (id: string) => reqs.find((r) => r.id === id)?.text;
+  const ids = (xs: string[]) => xs.map((id, i) => <span key={id} title={text(id)}>{i ? ", " : ""}{id}</span>);
+  return (
+    <Card title="Specialist architects">
+      <p className="muted">Each specialist reviews the PRD for their own area: a verdict, what the PRD says, a model of the risks, the tests they would run,
+        and the questions they would raise with the product owner.</p>
+      <div className="tabs small">
+        {plans.map((x) => (
+          <a key={x.area} className={x.area === sel ? "active" : ""} onClick={() => setSel(x.area)}>
+            {x.role.replace(" Architect", "")} <span className={`badge ${VERDICT[x.verdict][0]}`}>{VERDICT[x.verdict][1]}</span>
+          </a>
+        ))}
+      </div>
+      <h3>{sp.role}</h3>
+      <p className="lead"><span className={`badge ${VERDICT[sp.verdict][0]}`}>{VERDICT[sp.verdict][1]}</span> {sp.verdict_why}.</p>
+      <p>{sp.summary}</p>
+      {sp.verdict !== "NOT_NEEDED" && (
+        <>
+          {(sp.findings || []).length > 0 && (<><h3>What the PRD says</h3><Bullets items={sp.findings} /></>)}
+          {(sp.model || []).length > 0 && (
+            <>
+              <h3>{sp.model_title}</h3>
+              <Table cols={["", "Detail", "Requirements", "Reference", "Covered by"]}
+                rows={sp.model.map((m: any) => [<strong>{m.title}</strong>, m.detail, ids(m.requirement_ids), m.reference, m.test])} />
+            </>
+          )}
+          <h3>Tests</h3>
+          <Table cols={["Priority", "Test", "Why", "How", "When"]}
+            rows={(sp.tests || []).map((t: any) => [<Badge v={t.priority} />, <strong>{t.name}</strong>, t.why, t.how, t.stage])} />
+          {(sp.gaps || []).length > 0 && (<><h3>Questions for the product owner</h3><Bullets items={sp.gaps} /></>)}
+          <div className="cols">
+            <div>
+              {(sp.environment || []).length > 0 && (<><h3>Environment and data</h3><Bullets items={sp.environment} /></>)}
+              {(sp.tools || []).length > 0 && (<><h3>Tools</h3><Bullets items={sp.tools} /></>)}
+              {(sp.metrics || []).length > 0 && (<><h3>Metrics to report</h3><Bullets items={sp.metrics} /></>)}
+            </div>
+            <div>
+              {(sp.entry_criteria || []).length > 0 && (<><h3>Entry criteria</h3><Bullets items={sp.entry_criteria} /></>)}
+              {(sp.exit_criteria || []).length > 0 && (<><h3>Exit criteria</h3><Bullets items={sp.exit_criteria} /></>)}
+              {(sp.assumptions || []).length > 0 && (<><h3>Assumptions</h3><Bullets items={sp.assumptions} /></>)}
+            </div>
+          </div>
+        </>
+      )}
     </Card>
   );
 }

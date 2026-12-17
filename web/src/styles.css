@@ -80,3 +80,11 @@ textarea.doc { width: 100%; box-sizing: border-box; margin: 8px 0; font-family: 
 .step .body { flex: 1; }
 .step .result, .step .action { margin-top: 6px; }
 a.button { display: inline-block; padding: 6px 12px; border-radius: 8px; background: var(--info); color: #fff; text-decoration: none; font-weight: 600; }
+
+details.why { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 6px 0; }
+details.why summary { cursor: pointer; }
+details.why .whybody { margin-top: 8px; }
+details.why .whybody p { margin: 2px 0 8px; }
+
+.tabs.small a { cursor: pointer; font-size: 13px; }
+.tabs.small .badge { margin-left: 4px; }

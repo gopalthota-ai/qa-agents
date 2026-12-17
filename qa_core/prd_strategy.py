@@ -14,12 +14,15 @@ from typing import Any
 from qa_core import requirements as req_mod
 from qa_core.schemas.planning import (
     PrdApproach,
+    PrdReason,
     PrdRisk,
+    PrdSkipped,
     PrdStrategy,
     Requirement,
     RequirementTrace,
     TestCase,
 )
+from qa_core.specialists import build_specialists
 
 # tag -> (kind of testing, what it proves, how it is tested, capability whose decision supplies tools, priority)
 TYPE_FOR_TAG: dict[str, tuple[str, str, str, str, str]] = {
@@ -39,6 +42,63 @@ TYPE_FOR_TAG: dict[str, tuple[str, str, str, str, str]] = {
     "ai": ("AI output quality", "model output is relevant, safe and grounded", "evaluation suite with expected and forbidden outputs", "groundedness", "P2"),
     "ui": ("End-to-end (UI)", "a user can complete the flow in the browser", "browser tests of the main journeys", "e2e", "P3"),
 }
+# kind of testing -> (what could go wrong without it, what that would cost if it reached users)
+RISK_IMPACT: dict[str, tuple[str, str]] = {
+    "Functional (API)": ("the feature does something other than what the requirement says, or only works on the happy path",
+                         "users can't do what the product promises; support tickets and rework after release"),
+    "Access control": ("a user does something their role should not allow, or an allowed action is refused",
+                       "privilege escalation: data changed or exposed by the wrong people; or legitimate users blocked"),
+    "Authentication": ("requests without a valid login get through, or sessions never end",
+                       "anyone can use the API as someone else; account takeover"),
+    "Data isolation": ("one user or customer sees or changes another's records",
+                       "a data breach between customers: loss of trust, contractual and legal exposure"),
+    "Security": ("forged, tampered or replayed input is accepted as genuine",
+                 "attackers trigger actions they shouldn't (for example activating paid features or faking events)"),
+    "Idempotency": ("a retried request or redelivered event is applied twice (providers and clients retry by design)",
+                    "double charges, duplicate records or notifications, state that drifts from reality"),
+    "Concurrency": ("simultaneous actions on the same record race and leave inconsistent data",
+                    "lost updates or duplicates that appear only under real traffic and are hard to reproduce"),
+    "State transitions": ("a status changes when it shouldn't, skips a step, or can't be undone when it should",
+                          "items stuck in the wrong state; users charged, blocked or shown the wrong thing"),
+    "Time and scheduling": ("behaviour is wrong just before, at or after a time boundary (period end, expiry, schedule)",
+                            "features end too early or never end; jobs run twice or not at all; usually found by customers"),
+    "Boundary values": ("an off-by-one at a stated limit: the limit is one too high, one too low, or not enforced",
+                        "free users get paid capacity, or paying users are blocked below their limit"),
+    "Performance": ("the stated response times or volumes don't hold under realistic load",
+                    "slow pages and timeouts at peak; the SLO is missed"),
+    "Failure handling": ("an outage or error in an outside service is not handled as the requirement says",
+                         "lost work, confusing errors, or a cascade from one failing dependency"),
+    "Compatibility": ("existing clients, files or data stop working after the change",
+                      "integrations and customers' automations break on upgrade"),
+    "Compliance": ("a stated rule (disclosure, consent, retention, audit) is not followed",
+                   "regulatory or platform penalties, and reputational damage"),
+    "AI output quality": ("model output is wrong, unsafe, ungrounded or off-brand",
+                          "misleading or harmful content shown to users under the product's name"),
+    "End-to-end (UI)": ("the screens don't let a user complete the flow, even though the API works",
+                        "users get stuck in the interface; the feature is unusable in practice"),
+    "Contract and fuzzing": ("unexpected input crashes the API (500), or responses differ from the API's own description",
+                             "client integrations break, and crashes can leak internal errors"),
+    "Regression": ("the new work breaks something that already worked",
+                   "previously working features fail after release"),
+}
+# kind of testing left out -> (why, when to add it)
+NOT_INCLUDED: dict[str, tuple[str, str]] = {
+    "Access control": ("no requirement names roles, permissions or who may do what", "a requirement restricts an action to some users or roles"),
+    "Authentication": ("no requirement is about signing in, tokens or sessions", "login, tokens or session lifetime are specified"),
+    "Data isolation": ("no requirement separates one user's or customer's data from another's", "records belong to users, teams or customers"),
+    "Security": ("no requirement mentions signatures, secrets, verification or abuse", "the feature accepts input from outside (webhooks, public endpoints)"),
+    "Idempotency": ("no requirement says what happens when the same request or event arrives twice", "retries, webhooks or 'exactly once' behaviour matter"),
+    "Concurrency": ("no requirement mentions simultaneous actions on the same data", "several users or jobs can change the same record at once"),
+    "State transitions": ("no requirement describes statuses or a lifecycle", "items move between statuses (pending, active, cancelled…)"),
+    "Time and scheduling": ("no requirement depends on dates, periods, expiry or schedules", "something expires, renews or runs on a schedule"),
+    "Boundary values": ("no requirement states a number limit", "a limit, quota or threshold is specified"),
+    "Performance": ("no requirement gives response times, throughput or data volumes", "targets such as 'within 2 seconds at p95' are stated"),
+    "Failure handling": ("no requirement says what should happen when something fails", "the author answers the open question on errors and outages"),
+    "Compatibility": ("no requirement mentions existing clients, formats or data that must keep working", "an API, export format or data model changes"),
+    "Compliance": ("no requirement states a disclosure, consent, retention or audit rule", "legal or platform rules apply to the feature"),
+    "AI output quality": ("no requirement involves AI or model-generated content", "the feature uses a model to generate or decide"),
+    "End-to-end (UI)": ("no requirement describes screens or browser flows", "the PRD includes UI behaviour or designs"),
+}
 ORDER = ["Functional (API)", *[v[0] for v in TYPE_FOR_TAG.values()], "Contract and fuzzing", "Regression"]
 MONEY = re.compile(r"\b(pay(ment|s|ing)?|billing|invoice|refund|subscri(be|ption)s?|charge[sd]?|checkout|price|plan upgrade)\b", re.IGNORECASE)
 PERSONAL = re.compile(r"\b(personal data|pii|e-?mail address|phone number|date of birth|address|gdpr|consent)\b", re.IGNORECASE)
@@ -55,6 +115,25 @@ def _short(text: str, n: int = 90) -> str:
         return t
     first = re.split(r"(?<=[.;])\s", t)[0].rstrip(".;")      # too long: the first sentence, when it fits
     return first if len(first) <= n else t[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def _quote(text: str, rx: re.Pattern | None) -> tuple[str, str]:
+    """The sentence of the requirement that calls for a kind of testing, and the word that was recognised in it."""
+    core = re.sub(r"\s+", " ", text).strip()
+    sentences = [x.strip() for x in re.split(r"(?<=[.;!?])\s+", core) if x.strip()]
+    if rx is not None:
+        for sent in sentences:
+            m = rx.search(sent)
+            if m:
+                return _short(sent, 200), m.group(0)
+    return (_short(sentences[0], 200) if sentences else ""), ""
+
+
+PRIORITY_WHY = {
+    "P1": "P1: a failure here costs money, exposes data or access, or breaks a stated limit; test it first and block the release on it",
+    "P2": "P2: important, but a failure is limited or recoverable; test before release, and a failure needs the product owner's acceptance",
+    "P3": "P3: a failure is visible but low-risk; test when time allows",
+}
 
 
 def _priority(r: Requirement) -> str:
@@ -82,7 +161,7 @@ def _framework(test_ids: list[str]) -> str | None:
 
 
 def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: list[RequirementTrace], doc_questions: list[str],
-          decisions: list[Any], existing_tests: list[str], no_code: bool = False) -> PrdStrategy:
+          decisions: list[Any], existing_tests: list[str], no_code: bool = False, slos: dict | None = None) -> PrdStrategy:
     """`no_code`: the product has only requirements so far; tools and endpoints are left for when its code is attached."""
     dec = {} if no_code else {d.capability_id: (d.model_dump() if hasattr(d, "model_dump") else d) for d in decisions}
     testable = [r for r in reqs if r.testable is not False]
@@ -110,36 +189,56 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     # approach: the kinds of testing the requirements call for
     rows: dict[str, PrdApproach] = {}
 
-    def add(kind: str, proves: str, how: str, cap: str, prio: str, rid: str) -> None:
+    def add(kind: str, proves: str, how: str, cap: str, prio: str, rid: str, quote: str = "", signal: str = "") -> None:
         row = rows.get(kind)
         if row is None:
             tool = _tool_for(cap, dec, framework)
+            risk, impact = RISK_IMPACT.get(kind, ("", ""))
             rows[kind] = row = PrdApproach(kind=kind, proves=proves, how=how + (f" ({tool})" if tool else ""), priority=prio, requirement_ids=[],
-                                           automated=kind not in ("Usability",))
+                                           automated=kind not in ("Usability",), risk=risk, impact=impact)
         if rid not in row.requirement_ids:
             row.requirement_ids.append(rid)
+            row.reasons.append(PrdReason(requirement_id=rid, quote=quote, signal=signal))
         row.priority = min(row.priority, prio)
 
     for r in testable:
-        add("Functional (API)", "each requirement's acceptance criteria hold", "API tests from the acceptance criteria", "api", _priority(r), r.id)
+        q, _ = _quote(r.text, None)
+        money = MONEY.search(r.text)
+        add("Functional (API)", "each requirement's acceptance criteria hold", "API tests from the acceptance criteria", "api", _priority(r), r.id,
+            q, f"money: {money.group(0).lower()}" if money else "")
         for t in r.tags:
             if t in TYPE_FOR_TAG:
                 kind, proves, how, cap, prio = TYPE_FOR_TAG[t]
-                add(kind, proves, how, cap, prio, r.id)
+                add(kind, proves, how, cap, prio, r.id, *_quote(r.text, req_mod.TAGS.get(t)))
         if TIME.search(r.text) and "schedule" not in r.tags:
-            add(*TYPE_FOR_TAG["schedule"][:4], "P2", r.id)
+            add(*TYPE_FOR_TAG["schedule"][:4], "P2", r.id, *_quote(r.text, TIME))
         f = req_mod.facts_of(r.text)
         if f.thresholds and "limit" not in r.tags:
-            add(*TYPE_FOR_TAG["limit"][:4], "P1", r.id)
+            add(*TYPE_FOR_TAG["limit"][:4], "P1", r.id, *_quote(r.text, re.compile(r"\b(at most|at least|up to|no more than|or more|or fewer)\s*[\d,]*", re.IGNORECASE)))
     mapped = [r for r in testable if any(n.startswith("endpoint:") for n in r.mapped_nodes)]
     for r in mapped:
+        eps = [n.split(":", 1)[1] for n in r.mapped_nodes if n.startswith("endpoint:")][:2]
         add("Contract and fuzzing", "the API matches its description and survives unexpected input", "generated contract checks and fuzzing of the mapped endpoints",
-            "fuzz", "P2", r.id)
+            "fuzz", "P2", r.id, f"maps to {', '.join(eps)}", "API endpoint")
     if existing_tests:
         for r in testable:
             if r.mapped_nodes:
-                add("Regression", "what already works keeps working", f"run the {len(existing_tests)} existing tests near this code", "regression", "P1", r.id)
+                add("Regression", "what already works keeps working", f"run the {len(existing_tests)} existing tests near this code", "regression", "P1", r.id,
+                    "the code it maps to already has tests", "existing tests")
     approach = sorted(rows.values(), key=lambda a: (a.priority, ORDER.index(a.kind) if a.kind in ORDER else 99))
+    for a in approach:
+        a.priority_why = PRIORITY_WHY.get(a.priority, "")
+    present = {a.kind for a in approach}
+    seen_kinds: set[str] = set()
+    not_included = []
+    for kind, _proves, _how, _cap, _prio in TYPE_FOR_TAG.values():
+        if kind in present or kind in seen_kinds:
+            continue
+        seen_kinds.add(kind)
+        why, when = NOT_INCLUDED.get(kind, ("no requirement calls for it", ""))
+        if kind == "Access control" and "Data isolation" in present:
+            why += "; who may act on whose records is covered under Data isolation"
+        not_included.append(PrdSkipped(kind=kind, reason=why, revisit_when=when))
 
     # requirement x kind of testing
     matrix = {r.id: [a.kind for a in approach if r.id in a.requirement_ids] for r in reqs}
@@ -231,4 +330,5 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     return PrdStrategy(summary=summary, risk_level=level, risk_areas=areas, objectives=objectives, scope_in=scope_in, scope_out=scope_out,
                        open_questions=questions, approach=approach, risks=risks, matrix=matrix, test_data=data, environments=envs,
                        entry_criteria=entry, exit_criteria=exit_, automated=automated, manual=manual,
-                       case_counts={r.id: sum(1 for c in cases if r.id in c.trace.requirement_ids) for r in reqs})
+                       case_counts={r.id: sum(1 for c in cases if r.id in c.trace.requirement_ids) for r in reqs}, not_included=not_included,
+                       specialists=build_specialists(reqs, questions, slos, no_code))
