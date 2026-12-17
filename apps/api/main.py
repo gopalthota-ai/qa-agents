@@ -39,7 +39,7 @@ PORTAL_DIR = REPO / "portal"
 GIT_HOSTS = {h.strip() for h in os.environ.get("QA_API_GIT_HOSTS", "github.com,gitlab.com,bitbucket.org").split(",") if h.strip()}
 PRODUCT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
-app = FastAPI(title="qa-agents", version="0.6.8", description="Evidence-based quality engineering: plan, execute, verify and decide releases.",
+app = FastAPI(title="qa-agents", version="0.6.9", description="Evidence-based quality engineering: plan, execute, verify and decide releases.",
               docs_url="/api/docs", openapi_url="/api/openapi.json")
 tokens = TokenStore(ROOT)
 jobs = JobManager(int(os.environ.get("QA_API_MAX_JOBS", "2")))
