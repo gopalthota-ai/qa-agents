@@ -168,6 +168,26 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
            "### 7. Test data and environments", "", *[f"- Data: {d}" for d in st.test_data], *[f"- Environment: {e}" for e in st.environments], "",
            "### 8. Entry and exit criteria", "", "Entry:", *[f"- {e}" for e in st.entry_criteria], "", "Exit:", *[f"- {e}" for e in st.exit_criteria], "",
            "### 9. Automation", "", f"- Automated: {', '.join(st.automated)}", *[f"- Manual: {m}" for m in st.manual], ""]
+    if st.specialists:
+        md += ["### 10. Specialist architects", "",
+               "| specialist | verdict | why |", "|---|---|---|",
+               *[f"| {sp.role} | {sp.verdict.replace('_', ' ').lower()} | {sp.verdict_why} |" for sp in st.specialists], ""]
+        for sp in st.specialists:
+            if sp.verdict == "NOT_NEEDED":
+                continue
+            md += [f"#### {sp.role}", "", f"**{sp.verdict.replace('_', ' ').capitalize()}:** {sp.verdict_why}. {sp.summary}", ""]
+            if sp.findings:
+                md += ["What the PRD says:", *[f"- {f}" for f in sp.findings], ""]
+            if sp.model:
+                md += [f"{sp.model_title}:", "", "| | detail | requirements | reference | covered by |", "|---|---|---|---|---|",
+                       *[f"| **{m.title}** | {m.detail} | {', '.join(m.requirement_ids)} | {m.reference} | {m.test} |" for m in sp.model], ""]
+            md += ["Tests:", "", "| priority | test | why | how | when |", "|---|---|---|---|---|",
+                   *[f"| {t.priority} | **{t.name}** | {t.why} | {t.how} | {t.stage} |" for t in sp.tests], ""]
+            for label, items in (("Questions for the product owner", sp.gaps), ("Environment and data", sp.environment), ("Tools", sp.tools),
+                                 ("Entry criteria", sp.entry_criteria), ("Exit criteria", sp.exit_criteria), ("Metrics to report", sp.metrics),
+                                 ("Assumptions", sp.assumptions)):
+                if items:
+                    md += [f"{label}:", *[f"- {x}" for x in items], ""]
     return "\n".join(md)
 
 

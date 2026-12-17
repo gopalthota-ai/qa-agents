@@ -85,3 +85,6 @@ details.why { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12
 details.why summary { cursor: pointer; }
 details.why .whybody { margin-top: 8px; }
 details.why .whybody p { margin: 2px 0 8px; }
+
+.tabs.small a { cursor: pointer; font-size: 13px; }
+.tabs.small .badge { margin-left: 4px; }

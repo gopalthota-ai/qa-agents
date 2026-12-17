@@ -22,6 +22,7 @@ from qa_core.schemas.planning import (
     RequirementTrace,
     TestCase,
 )
+from qa_core.specialists import build_specialists
 
 # tag -> (kind of testing, what it proves, how it is tested, capability whose decision supplies tools, priority)
 TYPE_FOR_TAG: dict[str, tuple[str, str, str, str, str]] = {
@@ -160,7 +161,7 @@ def _framework(test_ids: list[str]) -> str | None:
 
 
 def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: list[RequirementTrace], doc_questions: list[str],
-          decisions: list[Any], existing_tests: list[str], no_code: bool = False) -> PrdStrategy:
+          decisions: list[Any], existing_tests: list[str], no_code: bool = False, slos: dict | None = None) -> PrdStrategy:
     """`no_code`: the product has only requirements so far; tools and endpoints are left for when its code is attached."""
     dec = {} if no_code else {d.capability_id: (d.model_dump() if hasattr(d, "model_dump") else d) for d in decisions}
     testable = [r for r in reqs if r.testable is not False]
@@ -329,4 +330,5 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     return PrdStrategy(summary=summary, risk_level=level, risk_areas=areas, objectives=objectives, scope_in=scope_in, scope_out=scope_out,
                        open_questions=questions, approach=approach, risks=risks, matrix=matrix, test_data=data, environments=envs,
                        entry_criteria=entry, exit_criteria=exit_, automated=automated, manual=manual,
-                       case_counts={r.id: sum(1 for c in cases if r.id in c.trace.requirement_ids) for r in reqs}, not_included=not_included)
+                       case_counts={r.id: sum(1 for c in cases if r.id in c.trace.requirement_ids) for r in reqs}, not_included=not_included,
+                       specialists=build_specialists(reqs, questions, slos, no_code))
