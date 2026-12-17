@@ -266,9 +266,39 @@ function PrdStrategyCard({ st, reqs, pid, run }: { st: any; reqs: any[]; pid: st
 
       <h3>Approach: kinds of testing</h3>
       <Table
-        cols={["Priority", "Kind of testing", "What it proves", "How", "For"]}
-        rows={(st.approach || []).map((a: any) => [<Badge v={a.priority} />, <strong>{a.kind}</strong>, a.proves, a.how, a.requirement_ids.join(", ")])}
+        cols={["Priority", "Kind of testing", "Why it's needed", "How", "For"]}
+        rows={(st.approach || []).map((a: any) => [<Badge v={a.priority} />, <strong>{a.kind}</strong>,
+          <span>Without it: {a.risk || a.proves}</span>, a.how, a.requirement_ids.join(", ")])}
       />
+
+      <h3>Why each kind of testing is needed</h3>
+      <p className="muted">Open one to see the requirement's own words that call for it, what could go wrong without it, and what that would cost.</p>
+      {(st.approach || []).map((a: any) => (
+        <details key={a.kind} className="why">
+          <summary><Badge v={a.priority} /> <strong>{a.kind}</strong>: proves that {a.proves}</summary>
+          <div className="whybody">
+            <strong>The requirements ask for it</strong>
+            <ul className="bullets">
+              {(a.reasons || []).map((r: any) => (
+                <li key={r.requirement_id}><span title={reqs.find((x) => x.id === r.requirement_id)?.text}>{r.requirement_id}</span>
+                  {r.quote ? <>: “{r.quote}”</> : null}{r.signal ? <span className="muted"> ({r.signal})</span> : null}</li>
+              ))}
+            </ul>
+            {a.risk && <><strong>What could go wrong without it</strong><p>{a.risk}.</p></>}
+            {a.impact && <><strong>If that reached users</strong><p>{a.impact}.</p></>}
+            <strong>How it's tested</strong><p>{a.how}.</p>
+            {a.priority_why && <><strong>Priority</strong><p>{a.priority_why}.</p></>}
+          </div>
+        </details>
+      ))}
+
+      {(st.not_included || []).length > 0 && (
+        <>
+          <h3>Not included, and why</h3>
+          <Table cols={["Kind of testing", "Why it's left out", "Add it when"]}
+            rows={st.not_included.map((x: any) => [x.kind, x.reason, x.revisit_when])} />
+        </>
+      )}
 
       <h3>Top risks</h3>
       <Table cols={["Risk", "Requirements", "How the strategy covers it"]} rows={(st.risks || []).map((r: any) => [r.risk, r.requirement_ids.join(", "), r.mitigation])} />

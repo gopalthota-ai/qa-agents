@@ -151,6 +151,16 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
         md += ["Open questions:", *[f"- {q}" for q in st.open_questions], ""]
     md += ["### 4. Approach: kinds of testing", "", "| priority | kind of testing | what it proves | how | for |", "|---|---|---|---|---|",
            *[f"| {a.priority} | **{a.kind}** | {a.proves} | {a.how} | {', '.join(a.requirement_ids)} |" for a in st.approach], "",
+           "#### Why each kind of testing is needed", ""]
+    for a in st.approach:
+        md += [f"**{a.kind}** ({a.priority}): proves that {a.proves}.", "",
+               *[f"- {r.requirement_id}" + (f": “{r.quote}”" if r.quote else "") + (f" ({r.signal})" if r.signal else "") for r in a.reasons],
+               *([f"- What could go wrong without it: {a.risk}."] if a.risk else []), *([f"- If that reached users: {a.impact}."] if a.impact else []),
+               *([f"- {a.priority_why}."] if a.priority_why else []), ""]
+    if st.not_included:
+        md += ["#### Not included, and why", "", "| kind of testing | why it's left out | add it when |", "|---|---|---|",
+               *[f"| {x.kind} | {x.reason} | {x.revisit_when} |" for x in st.not_included], ""]
+    md += [
            "### 5. Top risks", "", "| risk | requirements | how the strategy covers it |", "|---|---|---|",
            *[f"| {r.risk} | {', '.join(r.requirement_ids)} | {r.mitigation} |" for r in st.risks], "",
            "### 6. Requirements and kinds of testing", "", "| requirement | " + " | ".join(kinds) + " | test cases |", "|---|" + "---|" * (len(kinds) + 1),
