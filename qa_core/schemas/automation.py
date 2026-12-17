@@ -136,6 +136,32 @@ class BundleRecord(QAModel):
     skipped_reason: str | None = None
 
 
+class ScenarioCoverage(QAModel):
+    """One designed scenario (test case) of a requirement, and how far it got: designed → automated → executed → verified → outcome."""
+    case_id: str
+    title: str = ""
+    automated: bool = False
+    executed: bool = False
+    verified: bool = False
+    outcome: str = "NOT_RUN"      # PASSED | FAILED | BLOCKED | NOT_RUN | NOT_AUTOMATED | UNVERIFIED
+    test_ids: list[str] = Field(default_factory=list)
+    cause: str = ""               # failure cause in plain words when FAILED or BLOCKED
+
+
+class RequirementCoverage(QAModel):
+    """Executed coverage of one requirement: PASSED only when every designed scenario ran, was verified and passed."""
+    requirement_id: str
+    text: str = ""
+    status: str = "NOT_RUN"       # PASSED | FAILED | BLOCKED | PARTIAL | NOT_RUN | NOT_DESIGNED | UNTESTABLE
+    reason: str = ""
+    designed: int = 0
+    automated: int = 0
+    executed: int = 0
+    verified: int = 0
+    passed: int = 0
+    scenarios: list[ScenarioCoverage] = Field(default_factory=list)
+
+
 class ExecutionReport(QAModel):
     id: str = Field(default_factory=lambda: new_id("exec"))
     product_id: str
@@ -155,3 +181,4 @@ class ExecutionReport(QAModel):
     release: ReleaseAssessment | None = None
     metrics: dict[str, Any] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
+    requirement_coverage: list[RequirementCoverage] = Field(default_factory=list)

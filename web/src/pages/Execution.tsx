@@ -25,6 +25,26 @@ export function ExecutionView({ pid, id }: { pid: string; id: string }) {
           <Table cols={["Gate", "State", "Reasons"]} rows={x.gates.map((g: any) => [g.gate_id, <Badge v={g.state} />, (g.reasons || []).join("; ").slice(0, 300)])} />
         </Card>
       )}
+      {(x.requirement_coverage || []).length > 0 && (
+        <Card title="Requirements: what was actually verified">
+          <p className="muted">A requirement is green only when every scenario designed for it ran, its result was verified, and it passed. One failing
+            scenario fails the requirement; one that couldn't establish a result blocks it.</p>
+          <Table
+            cols={["Requirement", "Status", "Designed", "Automated", "Executed", "Verified", "Passed", "Why"]}
+            rows={x.requirement_coverage.map((c: any) => [
+              <span title={c.text}>{c.requirement_id}</span>, <Badge v={c.status} />, c.designed, c.automated, c.executed, c.verified, c.passed,
+              <details className="why">
+                <summary>{c.reason}</summary>
+                <ul className="bullets">
+                  {(c.scenarios || []).map((sc: any) => (
+                    <li key={sc.case_id}><Badge v={sc.outcome} /> {sc.case_id}: {sc.title}{sc.cause ? <span className="muted"> ({sc.cause})</span> : null}</li>
+                  ))}
+                </ul>
+              </details>,
+            ])}
+          />
+        </Card>
+      )}
       {(x.classifications || []).length > 0 && (
         <Card title="Why tests failed">
           <p className="muted">Each failure's cause is decided on evidence (did the request carry credentials, did the test send the field, did the data exist),

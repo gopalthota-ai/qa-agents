@@ -22,6 +22,7 @@ from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
 from plugins._sdk.sut import auth_env, build_service, detect_service, from_config
+from qa_core.coverage import release_effect, requirement_coverage
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
@@ -457,11 +458,17 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     report.gates = evaluate(ps, matrix=pkg.applicability, results=all_results, store=kernel.ctx.evidence, trusted_keys=trusted, candidate_build=plan["head_sha"],
                             capability_of_job=cap_of_job, capability_of_result=cap_of_result)
     report.release = decide(ps, report.gates, pkg.run_id, plan["head_sha"])
-    unknown = [c for c in report.classifications if c.failure_class == FailureClass.UNKNOWN]
+    unknown = [c for c in report.classifications if c.failure_class in (FailureClass.UNKNOWN, FailureClass.INCONCLUSIVE, FailureClass.SUSPECTED_PRODUCT_DEFECT)]
     if unknown and report.release.decision == "RELEASE":
-        # an unexplained failure is never silently a pass: it holds the release until a human classifies it
+        # an unexplained or suspected failure is never silently a pass: it holds the release until a person triages it
         report.release.decision = "HOLD"
-        report.release.required_actions.append(f"review {len(unknown)} unclassified failure(s): " + ", ".join(c.test_id.split("::")[-1] for c in unknown[:5]))
+        report.release.required_actions.append(f"triage {len(unknown)} failure(s) without an established cause: " + ", ".join(c.test_id.split("::")[-1] for c in unknown[:5]))
+    # requirement coverage: executed, verified outcomes per requirement, not planned coverage
+    report.requirement_coverage = requirement_coverage(pkg, all_results, report.classifications, test_meta)
+    effect, actions = release_effect(report.requirement_coverage)
+    if effect == "BLOCKED" or (effect == "HOLD" and report.release.decision == "RELEASE"):
+        report.release.decision = effect
+    report.release.required_actions += actions
     executed = [r for r in all_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]
     gen_results = [r for r in all_results if _test_id_candidates(test_meta, r.test_id) is not None]
     report.metrics = {"generated_files": generated_files, "validated_files": validated_files, "compile_rate": round(validated_files / generated_files, 3) if generated_files else None,

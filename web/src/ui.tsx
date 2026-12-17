@@ -21,8 +21,9 @@ const STATE_CLASS: Record<string, string> = {
   FAIL: "bad", BLOCKED: "bad", CONTRADICTED: "bad", STALE: "warn", INCOMPATIBLE: "bad", UNTRUSTED: "bad", failed: "bad", reopened: "bad",
   HOLD: "warn", NOT_RUN: "warn", UNVERIFIED: "warn", RECOMMENDED: "warn", CONDITIONAL: "info", UNKNOWN: "warn", WAIVED: "info",
   running: "info", queued: "info", draft: "info", approved: "info", ERROR: "bad", NOT_APPLICABLE: "muted",
-  COVERED: "ok", PARTIAL: "warn", NOT_COVERED: "bad", UNTESTABLE: "warn", REVISE: "warn", REJECT: "bad",
+  COVERED: "info", PARTIAL: "warn", NOT_COVERED: "bad", UNTESTABLE: "warn", REVISE: "warn", REJECT: "bad",
   P1: "bad", P2: "warn", P3: "info", HIGH: "bad", MEDIUM: "warn", LOW: "ok",
+  PASSED: "ok", FAILED: "bad", NOT_DESIGNED: "bad", NOT_AUTOMATED: "warn",
 };
 
 export const Badge = ({ v }: { v?: string | null }) => <span className={`badge ${STATE_CLASS[v || ""] || "muted"}`}>{v || "-"}</span>;
