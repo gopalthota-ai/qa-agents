@@ -45,3 +45,15 @@ def test_model_opinion_can_never_confirm_or_make_a_product_defect():
     r = _r("test:t.py::test_y", "assert 403 == 401")
     c = classify(r, generated=True, policy_test=False, evidence=Evidence(test_source="def test_y(client):\n    assert client.get('/x').status_code == 401\n"))
     assert classify_with_model(Ctx(), c, r, None).failure_class.value == "UNKNOWN"
+
+
+def test_verifier_finds_report_entries_for_projects_in_a_subfolder():
+    import json
+
+    from execution.verifier import verify
+    from qa_core.schemas import Evidence as Ev
+    report = Ev(job_id="j", kind="result", uri="blob://x", sha256="0" * 64, size_bytes=1, source="pytest", labels={"file": "pytest-report.json"})
+    data = json.dumps({"tests": [{"nodeid": "tests/qa_generated/test_generated.py::test_a", "outcome": "passed"}]}).encode()
+    r = ExecutionResult(job_id="j", test_id="test:backend/tests/qa_generated/test_generated.py::test_a", status=StepStatus.PASS, duration_ms=12)
+    v = verify(r, [report], lambda _e: data, "def test_a(client):\n    assert client.get('/').status_code == 200\n")
+    assert v.verdict == "VERIFIED", v.checks

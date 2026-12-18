@@ -52,6 +52,24 @@ IDENTITY_USED = re.compile(r"(qa_test_user|qa_user_\w+|_qa_auth_headers\(\)|head
 ARRANGES = re.compile(r"(created\s*=|\.post\(.*\n[\s\S]*\.(?:post|put|patch|get|delete)\(|setup|arrange|seed|factory)", re.IGNORECASE)
 
 
+# the fact each general rule establishes, in plain words
+RULE_EVIDENCE = {
+    "server_error": "the product answered with a server error (500) or crashed",
+    "contract_violation": "the response breaks the API's own description, including a server error",
+    "security_finding": "a scanner reported findings at or above the failing severity",
+    "migration_breaks_code": "the migrated schema breaks the code or cannot be rolled back",
+    "slo_or_hypothesis_breached": "a measured threshold (SLO or steady state) was breached",
+    "ai_guardrail_breached": "the model output broke a stated guardrail",
+    "assertion": "the test's expectation was not met",
+    "connectivity": "a network connection to a service failed",
+    "service_down": "a service the test needs was not available",
+    "slo_undefined": "no SLO is defined for this measurement",
+    "oom_or_disk": "the run ran out of memory or disk",
+    "vacuous_or_missing_rows": "the data the check needs was not there",
+    "schema_or_fixture_data": "the test data or schema was missing or broken",
+}
+
+
 @dataclass
 class Evidence:
     """Facts about a failing test that the classifier checks before blaming the test, its data or the infrastructure.
@@ -194,7 +212,9 @@ def classify(result: ExecutionResult, *, generated: bool, policy_test: bool, exi
             conf = 0.8 if generated else 0.9
         if cls == FailureClass.TEST_DEFECT and not generated and name == "test_code_error" and re.search(r"(fixture '.*' not found|Cannot find module|ModuleNotFoundError)", text):
             conf = 0.75  # an existing test breaking on imports can also be a product refactor; still a test-side fix first
-        return FailureClassification(test_id=result.test_id, job_id=result.job_id, failure_class=cls, confidence=conf, signals=signals, message=result.message[:300])
+        return _fc(result, cls, conf, signals, [RULE_EVIDENCE.get(name, f"matched the {name.replace('_', ' ')} rule")] + (
+            ["a policy test (from a security, isolation or authorization requirement) failed its check"] if name == "assertion" and policy_test else []),
+            confirmed=name in ("server_error", "security_finding", "migration_breaks_code", "slo_or_hypothesis_breached") or (name == "assertion" and policy_test))
     if result.status == StepStatus.ERROR and generated:
         return _fc(result, FailureClass.INCONCLUSIVE, 0.4, ["error_in_generated_test"], ["the generated test errored without a recognised cause"])
     return FailureClassification(test_id=result.test_id, job_id=result.job_id, failure_class=FailureClass.UNKNOWN, confidence=0.2, signals=["no_rule_matched"], message=result.message[:300])
