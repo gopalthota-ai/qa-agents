@@ -151,6 +151,23 @@ def auth_env(sc: ServiceConfig) -> dict[str, str]:
     return env
 
 
+def identity_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_") or "user"
+
+
+def identity_env(identities: list[dict[str, Any]], sc: ServiceConfig) -> dict[str, str]:
+    """Header value per configured test identity (`identities` in the product config: name, role, tenant, token), for the job's
+    environment as QA_IDENTITY_<NAME>. Test-environment tokens only; nothing is written to images or reports."""
+    fmt = str((sc.auth or {}).get("header_format", "Bearer {token}"))
+    out: dict[str, str] = {}
+    for ident in identities:
+        if ident.get("token") and ident.get("name"):
+            out[f"QA_IDENTITY_{identity_slug(ident['name']).upper()}"] = fmt.format(token=ident["token"])
+    if out:
+        out["QA_IDENTITY_HEADER_NAME"] = str((sc.auth or {}).get("header_name", "Authorization"))
+    return out
+
+
 def login_shell(python: str = "python3") -> str:
     """A POSIX snippet (needs python3 in the tool image) that logs in with QA_AUTH_* and exports QA_AUTH_HEADER_VALUE; a no-op without auth config."""
     code = ("import json,os,urllib.request;b=os.environ.get('QA_AUTH_BODY','{}');p=os.environ.get('QA_AUTH_LOGIN_PATH','');"

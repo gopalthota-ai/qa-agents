@@ -21,7 +21,7 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
-from plugins._sdk.sut import auth_env, build_service, detect_service, from_config
+from plugins._sdk.sut import auth_env, build_service, detect_service, from_config, identity_env
 from qa_core.coverage import release_effect, requirement_coverage
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
@@ -243,7 +243,7 @@ def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, re
     return {"product_id": pkg.product_id, "repo_root": str(repo_root), "endpoints": endpoints, "cases": cases, "ts_symbols": ts_symbols, "ui_routes": ui_routes,
             "cohorts": cohorts, "selection": {"pytest": sel_py, "vitest": sel_ts}, "audit": audit, "head_sha": pkg.changeset.head_sha,
             "changed_symbols": [s.node_id for s in pkg.changeset.symbols], "known_paths": [e["path"] for e in endpoints],
-            "service_config": cfg.get("service"), "slos": slos, "dependencies": dependencies, "security_config": cfg.get("security") or {},
+            "service_config": cfg.get("service"), "identities": list(cfg.get("identities") or []), "seed": list(cfg.get("seed") or []), "slos": slos, "dependencies": dependencies, "security_config": cfg.get("security") or {},
             "dependency_changes": [d.name for d in pkg.changeset.dependency_changes], "changed_migrations": list(pkg.changeset.migrations),
             "migrations_config": cfg.get("migrations") or {},
             "tenancy_matrix": _is(pkg, "tenant_isolation", ("MANDATORY",)) or _is(pkg, "authorization", ("MANDATORY",)),
@@ -531,7 +531,7 @@ def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root
         # in-process tests see the same test-environment settings as the running service, and the configured test identity
         sc = from_config(plan["service_config"])
         svc_env = {k: str(v) for k, v in (plan["service_config"].get("env") or {}).items()}
-        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **(extra.get("extra_env") or {})}
+        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **identity_env(plan.get("identities") or [], sc), **(extra.get("extra_env") or {})}
         kwargs["dependencies"] = plan.get("dependencies") or []
     job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
     if job.safety_class != SafetyClass.BENIGN and opts is not None and opts.approve_disruptive_by and approvals is not None:
@@ -571,7 +571,7 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
             exit_code = None
     final: list[ExecutionResult] = []
     # evidence shared by every result of this job (see execution/classifier.Evidence)
-    fresh_data = any(d.get("kind") == "db" for d in (plan.get("dependencies") or []))
+    fresh_data = any(d.get("kind") == "db" for d in (plan.get("dependencies") or [])) and not plan.get("seed")
     tests_started = any(r.test_id.startswith("test:") or "::" in r.test_id for r in results)
     identity_valid = None
     for r in results:

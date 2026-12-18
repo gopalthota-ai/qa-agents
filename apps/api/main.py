@@ -289,7 +289,8 @@ def product(product_id: str, p: Annotated[Principal, Depends(principal)]) -> dic
 def product_config(product_id: str, key: str, value: Any, p: Annotated[Principal, Depends(writer)]) -> dict:
     svc = svc_for(p)
     _product(svc, product_id)
-    if key not in {"service", "slos", "dependencies", "flags", "migrations", "security", "policy_packs", "tracker", "production", "regression"}:
+    if key not in {"service", "slos", "dependencies", "flags", "migrations", "security", "policy_packs", "tracker", "production", "regression",
+                   "identities", "seed"}:
         raise HTTPException(400, f"unknown configuration key {key}")
     return svc.set_product_config(product_id, key, value)
 

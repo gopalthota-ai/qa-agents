@@ -46,9 +46,9 @@ MISSING_INPUT = re.compile(r"(unexpected status 422\b.*(\"type\":\s*\"missing\"|
 PRECONDITION = re.compile(r"(limit reached|quota exceeded|upgrade to (create|add|use)|already exists|no active \w+|not found to \w+|unexpected status 402\b|assert 402 == 2\d\d)",
                           re.IGNORECASE)
 KILLED_ON_INPUT = re.compile(r"killed while testing this operation", re.IGNORECASE)
-CREDENTIALS = re.compile(r"(qa_test_user|_qa_auth_headers|headers\s*=\s*[A-Za-z_]*(?:OWNER|ADMIN|USER|AUTH|TOKEN|HEADERS)\w*|Authorization|Bearer |\btoken\b)", re.IGNORECASE)
+CREDENTIALS = re.compile(r"(qa_test_user|qa_user_\w+|_qa_auth_headers|headers\s*=\s*[A-Za-z_]*(?:OWNER|ADMIN|USER|AUTH|TOKEN|HEADERS)\w*|Authorization|Bearer |\btoken\b)", re.IGNORECASE)
 # the configured identity actually used by a request (stricter than CREDENTIALS: a test *about* missing tokens doesn't count)
-IDENTITY_USED = re.compile(r"(qa_test_user|_qa_auth_headers\(\)|headers\s*=\s*(?:OWNER|ADMIN|USER|MEMBER|[a-z_]*(?:owner|admin|member)_headers)\b)")
+IDENTITY_USED = re.compile(r"(qa_test_user|qa_user_\w+|_qa_auth_headers\(\)|headers\s*=\s*(?:OWNER|ADMIN|USER|MEMBER|[a-z_]*(?:owner|admin|member)_headers)\b)")
 ARRANGES = re.compile(r"(created\s*=|\.post\(.*\n[\s\S]*\.(?:post|put|patch|get|delete)\(|setup|arrange|seed|factory)", re.IGNORECASE)
 
 

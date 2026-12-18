@@ -23,6 +23,7 @@ from plugins._sdk import (
 from plugins._sdk.conventions import Identity, PytestConventions, discover_pytest
 from plugins._sdk.shell import copy_tree
 from plugins._sdk.stubs import dependency_env, dependency_services
+from plugins._sdk.sut import identity_slug
 from qa_core.schemas import (
     Environment,
     Evidence,
@@ -87,9 +88,14 @@ class PytestPlugin:
     def generate(self, plan: dict[str, Any], conventions: dict[str, Any], mode: str) -> Bundle:
         conv = self.conv or discover_pytest(Path(plan["repo_root"]))
         auth = ((plan.get("service_config") or {}).get("auth") or {})
-        if not conv.identities and auth.get("token"):
+        configured = [i for i in (plan.get("identities") or []) if i.get("name") and i.get("token")]
+        if configured:
+            # several identities (roles, tenants) from the product config: the role matrix and two-tenant templates use them
+            conv = dataclasses.replace(conv, identities=[Identity(fixture=f"qa_user_{identity_slug(i['name'])}", tenant=i.get("tenant"), role=i.get("role"))
+                                                         for i in configured], seed=list(plan.get("seed") or []))
+        elif not conv.identities and auth.get("token"):
             # no identity fixtures in the project, but the product configures a test-environment token: tests act as that user
-            conv = dataclasses.replace(conv, identities=[Identity(fixture=generator.TEST_USER_FIXTURE)])
+            conv = dataclasses.replace(conv, identities=[Identity(fixture=generator.TEST_USER_FIXTURE)], seed=list(plan.get("seed") or []))
         endpoints: list[dict[str, Any]] = plan.get("endpoints", [])
         by_id = {e["id"]: e for e in endpoints}
         sources: list[str] = []
