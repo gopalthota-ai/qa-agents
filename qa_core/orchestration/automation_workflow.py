@@ -22,7 +22,7 @@ from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
 from plugins._sdk.sut import auth_env, build_service, detect_service, from_config, identity_env
-from qa_core.coverage import release_effect, requirement_coverage
+from qa_core.coverage import coverage_audit, release_effect, requirement_coverage
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
@@ -469,6 +469,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     if effect == "BLOCKED" or (effect == "HOLD" and report.release.decision == "RELEASE"):
         report.release.decision = effect
     report.release.required_actions += actions
+    report.coverage_audit = coverage_audit(pkg, report.requirement_coverage, all_results, test_meta, report.release.decision)
     executed = [r for r in all_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]
     gen_results = [r for r in all_results if _test_id_candidates(test_meta, r.test_id) is not None]
     report.metrics = {"generated_files": generated_files, "validated_files": validated_files, "compile_rate": round(validated_files / generated_files, 3) if generated_files else None,

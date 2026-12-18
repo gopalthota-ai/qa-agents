@@ -162,6 +162,23 @@ class RequirementCoverage(QAModel):
     scenarios: list[ScenarioCoverage] = Field(default_factory=list)
 
 
+class CoverageAudit(QAModel):
+    """Independent review of what a run actually verified against what was planned, and what remains open."""
+    requirements: int = 0
+    requirements_designed: int = 0
+    requirements_exercised: int = 0      # every designed scenario executed
+    requirements_verified: int = 0       # PASSED: every scenario executed, verified and passing
+    requirements_failed: int = 0
+    critical_kinds: int = 0              # P1 kinds of testing in the PRD strategy
+    critical_kinds_verified: int = 0
+    generated_tests: int = 0
+    executed_tests: int = 0
+    verified_passing: int = 0
+    gaps: list[str] = Field(default_factory=list)          # outstanding critical gaps, most important first
+    not_in_this_run: list[str] = Field(default_factory=list)  # planned testing this kind of run does not execute
+    recommendation: str = ""
+
+
 class ExecutionReport(QAModel):
     id: str = Field(default_factory=lambda: new_id("exec"))
     product_id: str
@@ -182,3 +199,4 @@ class ExecutionReport(QAModel):
     metrics: dict[str, Any] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
     requirement_coverage: list[RequirementCoverage] = Field(default_factory=list)
+    coverage_audit: CoverageAudit | None = None

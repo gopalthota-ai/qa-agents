@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from qa_core.schemas import ExecutionResult, FailureClass, FailureClassification, StepStatus
-from qa_core.schemas.automation import RequirementCoverage, ScenarioCoverage
+from qa_core.schemas.automation import CoverageAudit, RequirementCoverage, ScenarioCoverage
 from qa_core.schemas.planning import QualityPackage
 
 FAILS_PRODUCT = {FailureClass.PRODUCT_DEFECT, FailureClass.SUSPECTED_PRODUCT_DEFECT, FailureClass.CONTRACT_MISMATCH}
@@ -128,3 +128,58 @@ def release_effect(coverage: list[RequirementCoverage]) -> tuple[str | None, lis
     if untestable:
         actions.append(f"requirement(s) not testable as written: {', '.join(untestable)}; get the author's answers")
     return ("BLOCKED" if failed else "HOLD" if (open_ or untestable) else None), actions
+
+
+# capability families that count as verifying a kind of testing from the PRD strategy
+KIND_CAPS = {
+    "Functional (API)": {"api", "negative", "boundary", "integration", "smoke"}, "Access control": {"authorization"}, "Authentication": {"authentication"},
+    "Data isolation": {"tenant_isolation", "multi_tenant_data"}, "Security": {"api_security", "authentication", "authorization"}, "Idempotency": {"idempotency"},
+    "Concurrency": {"concurrency", "race_condition"}, "State transitions": {"state_transition"}, "Time and scheduling": {"clock_skew"},
+    "Boundary values": {"boundary"}, "Regression": {"regression"}, "Contract and fuzzing": {"contract", "fuzz"},
+}
+NOT_EXECUTED_HERE = {"load", "spike", "soak", "stress", "volume", "chaos", "dynamic scan", "accessibility", "end-to-end journeys", "evaluation suite"}
+
+
+def coverage_audit(pkg: QualityPackage, coverage: list[RequirementCoverage], results: list[ExecutionResult], test_meta: dict[str, dict],
+                   decision: str) -> CoverageAudit:
+    a = CoverageAudit(requirements=len(coverage), generated_tests=len(test_meta))
+    a.requirements_designed = sum(c.status not in ("NOT_DESIGNED", "UNTESTABLE") for c in coverage)
+    a.requirements_exercised = sum(c.designed > 0 and c.executed == c.designed for c in coverage)
+    a.requirements_verified = sum(c.status == "PASSED" for c in coverage)
+    a.requirements_failed = sum(c.status == "FAILED" for c in coverage)
+    a.executed_tests = sum(r.status in (StepStatus.PASS, StepStatus.FAIL) for r in results)
+    a.verified_passing = sum(r.status == StepStatus.PASS and r.verifier_verdict == "VERIFIED" for r in results)
+    for c in coverage:
+        if c.status == "FAILED":
+            a.gaps.append(f"{c.requirement_id} failed: {c.reason}")
+    for c in coverage:
+        if c.status in ("BLOCKED", "NOT_DESIGNED", "UNTESTABLE"):
+            a.gaps.append(f"{c.requirement_id} {c.status.lower().replace('_', ' ')}: {c.reason}")
+    # critical kinds of testing from the PRD strategy: verified only when one of their scenarios passed with verification
+    st = pkg.prd_strategy
+    if st is not None:
+        case_cap = {tc.id: tc.capability_id for tc in pkg.test_cases}
+        passed_caps: dict[str, set[str]] = {}
+        for c in coverage:
+            for sc in c.scenarios:
+                if sc.outcome == "PASSED":
+                    passed_caps.setdefault(c.requirement_id, set()).add(case_cap.get(sc.case_id, ""))
+        for kind in [k for k in st.approach if k.priority == "P1"]:
+            a.critical_kinds += 1
+            caps = KIND_CAPS.get(kind.kind, set())
+            ok = [rid for rid in kind.requirement_ids if passed_caps.get(rid, set()) & caps]
+            if kind.kind == "Regression":
+                ok = kind.requirement_ids if any(r.status == StepStatus.PASS and not r.case_id for r in results) else []
+            if ok:
+                a.critical_kinds_verified += 1
+            else:
+                a.gaps.append(f"P1 {kind.kind.lower()} not verified for {', '.join(kind.requirement_ids)}: no scenario of this kind passed with verification")
+        for sp in st.specialists:
+            if sp.verdict == "NOT_NEEDED":
+                continue
+            for t in sp.tests:
+                if any(w in t.name.lower() for w in NOT_EXECUTED_HERE):
+                    a.not_in_this_run.append(f"{sp.role.replace(' Architect', '')}: {t.name} ({t.priority}, {t.stage})")
+    a.recommendation = {"BLOCKED": "BLOCK: failures point at the product", "HOLD": "HOLD: required coverage is not yet verified",
+                        "RELEASE": "RELEASE: every required requirement and gate is verified"}.get(decision, decision)
+    return a

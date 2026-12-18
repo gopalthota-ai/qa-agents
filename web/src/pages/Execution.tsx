@@ -20,6 +20,30 @@ export function ExecutionView({ pid, id }: { pid: string; id: string }) {
     <>
       <h1>Execution {id}</h1>
       <p className="muted"><a href={`#/p/${pid}/executions`}>← {pid}</a> · environment {x.environment_id} · {x.generated_at?.slice(0, 19)} · release <Badge v={x.release?.decision} /></p>
+      {x.coverage_audit && (
+        <Card title="Coverage audit">
+          <p className="lead"><Badge v={x.release?.decision} /> {x.coverage_audit.recommendation}</p>
+          <div className="cols">
+            <dl className="kv">
+              <dt>Requirements</dt><dd>{x.coverage_audit.requirements}</dd>
+              <dt>with scenarios designed</dt><dd>{x.coverage_audit.requirements_designed}</dd>
+              <dt>fully exercised</dt><dd>{x.coverage_audit.requirements_exercised}</dd>
+              <dt>verified passing</dt><dd>{x.coverage_audit.requirements_verified}</dd>
+              <dt>failed</dt><dd>{x.coverage_audit.requirements_failed}</dd>
+            </dl>
+            <dl className="kv">
+              <dt>Critical (P1) kinds of testing</dt><dd>{x.coverage_audit.critical_kinds_verified} of {x.coverage_audit.critical_kinds} verified</dd>
+              <dt>Generated tests</dt><dd>{x.coverage_audit.generated_tests}</dd>
+              <dt>Tests executed</dt><dd>{x.coverage_audit.executed_tests}</dd>
+              <dt>Verified passing</dt><dd>{x.coverage_audit.verified_passing}</dd>
+            </dl>
+          </div>
+          {(x.coverage_audit.gaps || []).length > 0 && (<><h3>Outstanding gaps</h3><ol className="bullets">{x.coverage_audit.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ol></>)}
+          {(x.coverage_audit.not_in_this_run || []).length > 0 && (
+            <><h3>Planned testing this run doesn't execute</h3><ul className="bullets">{x.coverage_audit.not_in_this_run.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul></>
+          )}
+        </Card>
+      )}
       {x.gates?.length > 0 && (
         <Card title="Gates">
           <Table cols={["Gate", "State", "Reasons"]} rows={x.gates.map((g: any) => [g.gate_id, <Badge v={g.state} />, (g.reasons || []).join("; ").slice(0, 300)])} />

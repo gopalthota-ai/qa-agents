@@ -63,6 +63,11 @@ def test_requirement_takes_the_worst_outcome_of_its_scenarios(tmp_path):
     assert cov["R4"].status in ("NOT_RUN", "NOT_DESIGNED")
     decision, actions = release_effect(list(cov.values()))
     assert decision == "BLOCKED" and any("R2" in a for a in actions) and any("R3" in a for a in actions)
+    from qa_core.coverage import coverage_audit
+    audit = coverage_audit(pkg, list(cov.values()), results, meta, decision)
+    assert audit.requirements == 4 and audit.requirements_verified == 1 and audit.requirements_failed == 1
+    assert audit.gaps[0].startswith("R2 failed") and any(g.startswith("R3 blocked") for g in audit.gaps)
+    assert audit.critical_kinds >= 1 and audit.recommendation.startswith("BLOCK")
 
 
 def test_passing_but_unverified_results_are_only_partial(tmp_path):
