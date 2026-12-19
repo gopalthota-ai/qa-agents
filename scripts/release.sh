@@ -8,7 +8,8 @@ VERSION="${QA_RELEASE_VERSION:-$(python3 -c 'import tomllib;print(tomllib.load(o
 OUT="dist/$VERSION"
 rm -rf "$OUT" && mkdir -p "$OUT"
 (cd web && npm ci --no-audit --no-fund --loglevel=error && npm run build)
-uv build --out-dir "$OUT"
+# both from the checkout: a wheel built from the sdist would miss web/dist (git-ignored, so not in the sdist)
+uv build --sdist --wheel --out-dir "$OUT"
 uv run python scripts/sbom.py "$OUT"
 docker build -q -f deployment/Dockerfile -t "qa-agents:$VERSION" . > "$OUT/image-id.txt"
 docker save "qa-agents:$VERSION" | gzip > "$OUT/qa-agents-image-$VERSION.tar.gz"
