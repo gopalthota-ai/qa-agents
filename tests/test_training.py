@@ -77,3 +77,12 @@ def test_evaluation_compares_answers_with_labels(tmp_path):
     data = next(p for p in (tmp_path / f"{k}.jsonl" for k in ("test", "valid", "train")) if p.read_text().strip())
     r = evaluate_classifier(Gw(), data)
     assert r["cases"] > 0 and 0 <= r["accuracy"] <= 1
+
+
+def test_docs_point_at_the_adapter_model() -> None:
+    # mlx_lm's server applies the adapter only to "default_model"; naming the base repo id silently drops it
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "models.md").read_text()
+    assert "local-mlx/default_model" in doc
+    assert "local-mlx/mlx-community" not in doc

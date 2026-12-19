@@ -1107,6 +1107,7 @@ models_app = typer.Typer(help="Share local models behind API keys; build trainin
 models_key_app = typer.Typer(help="API keys for `qa models share`")
 models_app.add_typer(models_key_app, name="key")
 app.add_typer(models_app, name="models")
+MLX_SERVED_MODEL = "default_model"  # the name under which mlx_lm serves the model with the adapter
 TRAIN_BASE = "mlx-community/Qwen3-8B-4bit"
 
 
@@ -1219,7 +1220,18 @@ def models_train(data: Path = Path(".qa/training/classifier"), base: str = TRAIN
     if code:
         raise typer.Exit(code)
     (out / "qa-training.json").write_text(json.dumps({"base": base, "data": str(data), "iters": iters}, indent=1))
-    console.print(f"adapter saved to {out}. Next: qa models serve-trained, then qa models eval-classifier --model local-mlx/{base}")
+    console.print(f"adapter saved to {out}. Next: qa models serve-trained, then qa models eval-classifier --model local-mlx/{MLX_SERVED_MODEL}")
+
+
+def _mlx_model_cached(repo: str) -> bool:
+    """True when the model's config and weights are in the Hugging Face cache (MLX downloads skip README files,
+    so huggingface_hub's own completeness check would call the snapshot incomplete)."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return False
+    config = try_to_load_from_cache(repo, "config.json")
+    return isinstance(config, str) and any(Path(config).parent.glob("*.safetensors"))
 
 
 @models_app.command("serve-trained")
@@ -1230,15 +1242,23 @@ def models_serve_trained(adapter: Path = Path(".qa/models/classifier-lora"), bas
 
     meta = adapter / "qa-training.json"
     base = base or (json.loads(meta.read_text())["base"] if meta.exists() else TRAIN_BASE)
+    if not (adapter / "adapters.safetensors").exists():
+        console.print(f"[red]no adapter in {adapter}[/red]: run qa models train first")
+        raise typer.Exit(1)
     cmd = [sys.executable, "-m", "mlx_lm", "server", "--model", base, "--adapter-path", str(adapter), "--host", "127.0.0.1", "--port", str(port),
            "--chat-template-args", json.dumps({"enable_thinking": False})]
-    console.print(f"serving {base} + {adapter} at http://127.0.0.1:{port}/v1. Use it with QA_MODEL_CLASSIFIER=local-mlx/{base}")
-    raise typer.Exit(subprocess.run(cmd, check=False).returncode)
+    env = dict(os.environ)
+    if _mlx_model_cached(base):  # once downloaded, stay offline: the server otherwise asks Hugging Face on every load
+        env.setdefault("HF_HUB_OFFLINE", "1")
+    # mlx_lm's server applies --adapter-path only to the model it calls "default_model"; a request naming the
+    # base model by its id gets the plain base model, without the adapter
+    console.print(f"serving {base} + {adapter} at http://127.0.0.1:{port}/v1. Use it with QA_MODEL_CLASSIFIER=local-mlx/{MLX_SERVED_MODEL}")
+    raise typer.Exit(subprocess.run(cmd, check=False, env=env).returncode)
 
 
 @models_app.command("eval-classifier")
 def models_eval_classifier(data: Path = Path(".qa/training/classifier/test.jsonl"),
-                           model: Annotated[str | None, typer.Option(help="provider/model to evaluate, e.g. local-ollama/qwen3:8b or local-mlx/<base>")] = None,
+                           model: Annotated[str | None, typer.Option(help="provider/model to evaluate, e.g. local-ollama/qwen3:8b or local-mlx/default_model")] = None,
                            limit: int | None = None) -> None:
     """Accuracy of a classifier model on the held-back test split, to compare the base and the fine-tuned model."""
     from qa_core.model_gateway import ModelGateway, load_config
