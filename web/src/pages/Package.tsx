@@ -341,6 +341,7 @@ function RunTests({ pid, run }: { pid: string; run: string }) {
   const [useLlm, setUseLlm] = useState(false);
   const [fuzz, setFuzz] = useState(true);
   const [service, setService] = useState(false);
+  const [mutation, setMutation] = useState(false);
   const [done, setDone] = useState<any>(null);
   if (!info.data) return null;
   if (info.data.requirements_only) {
@@ -360,6 +361,9 @@ function RunTests({ pid, run }: { pid: string; run: string }) {
         <label title="Run the same tests over HTTP against the started product, with its real startup, middleware and connection pools">
           <input type="checkbox" checked={service} onChange={(e) => setService(e.target.checked)} /> Also test the running product
         </label>
+        <label title="Make small deliberate defects in the code behind each requirement and check that the tests catch them (Python only, slower)">
+          <input type="checkbox" checked={mutation} onChange={(e) => setMutation(e.target.checked)} /> Check the tests catch deliberate defects
+        </label>
         <label title="Let the AI model write tests no template covers and repair failing ones (slower)">
           <input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> Use AI models
         </label>
@@ -367,7 +371,7 @@ function RunTests({ pid, run }: { pid: string; run: string }) {
       <JobRunner
         label="Generate and run tests"
         start={() => post(`/products/${pid}/automation`, { package: run, mode: "full", use_llm: useLlm,
-          plugins: ["pytest", "vitest", ...(fuzz ? ["schemathesis"] : [])], enable: [...(fuzz ? ["schemathesis"] : []), ...(service ? ["service"] : [])] })}
+          plugins: ["pytest", "vitest", ...(fuzz ? ["schemathesis"] : [])], enable: [...(fuzz ? ["schemathesis"] : []), ...(service ? ["service"] : []), ...(mutation ? ["mutation"] : [])] })}
         onDone={(j) => setDone(j?.result)}
       />
       {done?.execution && <p>Done: <a href={`#/p/${pid}/executions/${done.execution}`}>open the results</a> · release <Badge v={done.release} /></p>}
