@@ -24,6 +24,7 @@ from plugins._sdk.conventions import SERVICE_LEVEL, Identity, PytestConventions,
 from plugins._sdk.shell import copy_tree
 from plugins._sdk.stubs import dependency_env, dependency_services
 from plugins._sdk.sut import identity_slug
+from qa_core.mutation import HARNESS as MUTATION_HARNESS
 from qa_core.schemas import (
     Environment,
     Evidence,
@@ -172,7 +173,7 @@ class PytestPlugin:
     def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
                   selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False,
                   extra_env: dict[str, str] | None = None, dependencies: list[dict[str, Any]] | None = None, level: str = "in_process",
-                  service_spec: dict[str, Any] | None = None, **_: Any) -> ExecutionJob:
+                  service_spec: dict[str, Any] | None = None, mutation_spec: str | None = None, **_: Any) -> ExecutionJob:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
@@ -206,11 +207,14 @@ class PytestPlugin:
             "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
             f"cd {shlex.quote(workdir)}",
             *([migrate] if migrate else []),
-            pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code",
+            (pytest_cmd + "; code=$?; echo $code > /work/exit.txt; exit $code") if not mutation_spec else
+            "QA_WORK=/work python /work/mutation_harness.py; code=$?; echo $code > /work/exit.txt; exit $code",
         ])
         caps = capability_ids or sorted({m["capability_id"] for m in bundle.tests.values()} | ({"regression"} if targets else set()))
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
-                            environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
+                            environment_id=env.id, image=self.image, command=["sh", "-c", script],
+                            inputs={**{f"generated/{p}": c for p, c in bundle.files.items()},
+                                    **({"mutants.json": mutation_spec, "mutation_harness.py": MUTATION_HARNESS} if mutation_spec else {})},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
                             services=services,
                             env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {}), **dependency_env(deps), **level_env})

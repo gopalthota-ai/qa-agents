@@ -49,6 +49,16 @@ export function ExecutionView({ pid, id }: { pid: string; id: string }) {
           <Table cols={["Gate", "State", "Reasons"]} rows={x.gates.map((g: any) => [g.gate_id, <Badge v={g.state} />, (g.reasons || []).join("; ").slice(0, 300)])} />
         </Card>
       )}
+      {x.mutation && x.mutation.score != null && (
+        <Card title="Mutation testing: do the tests catch deliberate defects?">
+          <p className="lead">Score {Math.round(x.mutation.score * 100)}%: {x.mutation.killed} of {x.mutation.ran} small defects made in the code behind the
+            requirements were caught by a failing test; {x.mutation.survived} went unnoticed.</p>
+          <Table cols={["Requirement", "Caught", "Missed defects"]}
+            rows={Object.entries(x.mutation.by_requirement || {}).map(([rid, b]: [string, any]) => [rid, `${b.killed} of ${b.mutants}`,
+              <ul className="bullets">{(b.survived || []).slice(0, 4).map((d: string, i: number) => <li key={i}><code>{d}</code></li>)}</ul>])} />
+        </Card>
+      )}
+      {x.mutation && x.mutation.score == null && x.mutation.note && <Card title="Mutation testing"><p className="muted">{x.mutation.note}</p></Card>}
       {(x.requirement_coverage || []).length > 0 && (
         <Card title="Requirements: what was actually verified">
           <p className="muted">A requirement is green only when every scenario designed for it ran, its result was verified, and it passed. One failing

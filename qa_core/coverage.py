@@ -141,7 +141,7 @@ NOT_EXECUTED_HERE = {"load", "spike", "soak", "stress", "volume", "chaos", "dyna
 
 
 def coverage_audit(pkg: QualityPackage, coverage: list[RequirementCoverage], results: list[ExecutionResult], test_meta: dict[str, dict],
-                   decision: str) -> CoverageAudit:
+                   decision: str, mutation: dict | None = None) -> CoverageAudit:
     a = CoverageAudit(requirements=len(coverage), generated_tests=len(test_meta))
     a.requirements_designed = sum(c.status not in ("NOT_DESIGNED", "UNTESTABLE") for c in coverage)
     a.requirements_exercised = sum(c.designed > 0 and c.executed == c.designed for c in coverage)
@@ -180,6 +180,11 @@ def coverage_audit(pkg: QualityPackage, coverage: list[RequirementCoverage], res
             for t in sp.tests:
                 if any(w in t.name.lower() for w in NOT_EXECUTED_HERE):
                     a.not_in_this_run.append(f"{sp.role.replace(' Architect', '')}: {t.name} ({t.priority}, {t.stage})")
+    if mutation and mutation.get("score") is not None:
+        a.mutation_score = mutation["score"]
+        for rid, b in sorted((mutation.get("by_requirement") or {}).items()):
+            if b.get("survived"):
+                a.gaps.append(f"{rid}: tests miss {len(b['survived'])} of {b['mutants']} deliberate defect(s), e.g. {b['survived'][0]}")
     a.recommendation = {"BLOCKED": "BLOCK: failures point at the product", "HOLD": "HOLD: required coverage is not yet verified",
                         "RELEASE": "RELEASE: every required requirement and gate is verified"}.get(decision, decision)
     return a

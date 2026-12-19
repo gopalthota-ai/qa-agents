@@ -174,6 +174,7 @@ class CoverageAudit(QAModel):
     generated_tests: int = 0
     executed_tests: int = 0
     verified_passing: int = 0
+    mutation_score: float | None = None                    # killed ÷ mutants run, when mutation testing ran
     gaps: list[str] = Field(default_factory=list)          # outstanding critical gaps, most important first
     not_in_this_run: list[str] = Field(default_factory=list)  # planned testing this kind of run does not execute
     recommendation: str = ""
@@ -200,3 +201,4 @@ class ExecutionReport(QAModel):
     notes: list[str] = Field(default_factory=list)
     requirement_coverage: list[RequirementCoverage] = Field(default_factory=list)
     coverage_audit: CoverageAudit | None = None
+    mutation: dict[str, Any] | None = None     # mutation testing: score overall and per requirement, and each mutant's outcome

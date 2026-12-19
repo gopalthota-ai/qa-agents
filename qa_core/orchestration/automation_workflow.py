@@ -365,6 +365,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     test_meta: dict[str, dict] = {}
     approvals: dict[str, Approval] = {}
     bundles: dict[str, Bundle] = {}
+    plugin_objs: dict[str, Any] = {}
     plugin_of_job: dict[str, str] = {}
     generated_files = validated_files = 0
     for pid in opts.plugins:
@@ -439,6 +440,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
                                     approvals=approvals, opts=opts, **extra)
             rec.job_id, rec.job_status = job.id, job.status.value
             bundles[pid], plugin_of_job[job.id] = bundle, pid
+            plugin_objs[pid] = plugin
             man = kernel.ctx.evidence.manifest(job.id)
             rec.manifest_attested = bool(man and man.attestation)
             cap_of_job[job.id] = list(job.capability_ids)
@@ -458,6 +460,9 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
                 r.capability_ids = list(cap_of_result[r.test_id])
             all_results += results
         _propose_edits(edits, pkg, bundle, pid, report, validation_ok=True, results=results)
+    # mutation testing: do the tests notice small defects in the code behind the requirements?
+    if opts.enabled("mutation") and "pytest" in bundles:
+        report.mutation = _run_mutation(kernel, svc, snap, pkg, plugin_objs["pytest"], bundles["pytest"], env, repo_root, plan, all_results, log)
     # verifier verdict onto results for the gate evaluation
     report.results = all_results
     # defects
@@ -483,7 +488,7 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     if effect == "BLOCKED" or (effect == "HOLD" and report.release.decision == "RELEASE"):
         report.release.decision = effect
     report.release.required_actions += actions
-    report.coverage_audit = coverage_audit(pkg, report.requirement_coverage, all_results, test_meta, report.release.decision)
+    report.coverage_audit = coverage_audit(pkg, report.requirement_coverage, all_results, test_meta, report.release.decision, report.mutation)
     executed = [r for r in all_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]
     gen_results = [r for r in all_results if _test_id_candidates(test_meta, r.test_id) is not None]
     report.metrics = {"generated_files": generated_files, "validated_files": validated_files, "compile_rate": round(validated_files / generated_files, 3) if generated_files else None,
@@ -619,6 +624,64 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
         report.verifier.append(v)
         final.append(r)
     return final
+
+
+def _run_mutation(kernel, svc, snap, pkg, plugin, bundle: Bundle, env, repo_root: Path, plan: dict, results: list[ExecutionResult], log) -> dict[str, Any]:
+    from intelligence.graph.model import EdgeType
+    from plugins._sdk.conventions import python_project_root
+    from qa_core.mutation import make_mutants, score, spec_json
+    targets: dict[str, dict[str, list[str]]] = {}
+
+    def add(node, rid: str) -> None:
+        if node is None or not node.path or not node.path.endswith(".py") or "/tests/" in f"/{node.path}" or node.path.startswith("tests/"):
+            return
+        fn = node.name.split(".")[-1]
+        targets.setdefault(node.path, {}).setdefault(fn, [])
+        targets[node.path][fn] = sorted({*targets[node.path][fn], rid})
+
+    for r in pkg.requirements:
+        for nid in r.mapped_nodes:
+            if not nid.startswith("symbol:"):
+                continue
+            node = svc.store.node(snap.id, nid)
+            add(node, r.id)
+            # the checks often live one call away (an access-control dependency, a helper that enforces the limit)
+            for e in svc.store.edges(snap.id, src=nid, type=EdgeType.CALLS):
+                if e.dst.startswith("symbol:"):
+                    add(svc.store.node(snap.id, e.dst), r.id)
+    mutants = make_mutants(repo_root, targets)
+    if not mutants:
+        return {"note": "no Python functions behind the requirements to mutate", "mutants": 0}
+    proj = python_project_root(repo_root)
+    rel = (lambda t: t[len(proj) + 1:] if proj and t.startswith(proj + "/") else t)
+    for m in mutants:
+        m.path = rel(m.path)
+    # the tests that ran: generated files and the selected existing tests, relative to the project folder pytest runs from
+    tests = sorted({rel(base_test_id(r.test_id)[len("test:"):].split("::")[0]) for r in results
+                    if r.test_id.startswith("test:") and not r.test_id.endswith(" @service")})
+    if not tests:
+        return {"note": "no executed pytest tests to judge mutants with", "mutants": len(mutants)}
+    log(f"mutation: {len(mutants)} mutants in {len(targets)} file(s), judged by {len(tests)} test file(s)")
+    job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, repo_root=repo_root, selection=[],
+                           mutation_spec=spec_json(mutants, tests), extra_env={}, dependencies=plan.get("dependencies") or [])
+    job.quota.timeout_s = max(job.quota.timeout_s, 60 * len(mutants) + 300)
+    job.application_build_digest = plan["head_sha"]
+    kernel.submit(job)
+    if job.status != JobStatus.AUTHORIZED:
+        return {"note": f"mutation job rejected: {job.status_reason}", "mutants": len(mutants)}
+    kernel.run(job.id, "docker", plugin.meta.version)
+    ev = next((e for e in kernel.ctx.evidence.for_job(job.id) if e.labels.get("file") == "mutation-report.json"), None)
+    if ev is None:
+        return {"note": f"mutation job produced no report ({job.status.value})", "mutants": len(mutants)}
+    rep = json.loads(kernel.ctx.evidence.read(ev))
+    outcomes = {m["id"]: m for m in rep.get("mutants", [])}
+    out = score(mutants, outcomes)
+    out["baseline_passing"] = len(rep.get("baseline_passing", []))
+    out["details"] = [{"id": m.id, "path": m.path, "line": m.line, "symbol": m.symbol, "operator": m.operator, "description": m.description,
+                       "requirement_ids": m.requirement_ids, "outcome": outcomes.get(m.id, {}).get("outcome", "NOT_RUN"),
+                       "killed_by": outcomes.get(m.id, {}).get("killed_by", [])} for m in mutants]
+    log(f"mutation: score {out['score']} ({out['killed']} of {out['ran']} killed)")
+    return out
 
 
 def _function_source(bundle: Bundle, test_id: str) -> str | None:

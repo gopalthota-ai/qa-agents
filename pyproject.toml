@@ -23,7 +23,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.6", "pyright>=1.1", "fastapi>=0.115", "coverage>=7.6"]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "pyright>=1.1",
+    "fastapi>=0.115",
+    "coverage>=7.6",
+    "pytest-json-report>=1.5",
+]
 analyzers = []  # kept for compatibility: the TypeScript/tree-sitter analyzers are now core dependencies
 server = ["fastapi>=0.115", "uvicorn>=0.32"]
 mcp = ["mcp>=1.2"]
