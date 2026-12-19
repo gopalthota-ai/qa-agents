@@ -83,3 +83,43 @@ def test_a_failing_seed_step_fails_with_a_data_message(tmp_path):
     assert r.returncode != 0 and "seed failed at step 1" in r.stdout
     msg = next(ln for ln in r.stdout.splitlines() if "seed failed" in ln)
     assert classify(ExecutionResult(job_id="j", test_id="t", status=StepStatus.ERROR, message=msg), generated=True, policy_test=False).failure_class.value == "DATA_ISSUE"
+
+
+def test_the_same_generated_tests_run_against_the_started_service(tmp_path):
+    """Service level: the conftest's client and seed talk HTTP to the running product instead of calling it in-process."""
+    import socket
+    import time
+
+    identities = [{"name": "alice", "role": "admin", "tenant": "t1", "token": "tok-a"}, {"name": "bob", "role": "member", "tenant": "t2", "token": "tok-b"}]
+    conv = PytestConventions(app_import="from app.main import app",
+                             identities=[Identity(fixture=f"qa_user_{i['name']}", role=i["role"], tenant=i["tenant"]) for i in identities],
+                             seed=[{"as": "alice", "call": "POST /projects", "json": {"name": "QA"}, "save": "project_id"}])
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "__init__.py").write_text("")
+    (tmp_path / "app" / "main.py").write_text(APP)
+    gen = tmp_path / "tests" / "qa_generated"
+    gen.mkdir(parents=True)
+    (gen / "conftest.py").write_text(harness_conftest(conv))
+    (gen / "test_x.py").write_text(textwrap.dedent(TEST))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=tmp_path,
+                              env={"PYTHONPATH": str(tmp_path), "PATH": "/usr/bin:/bin"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        env = {**identity_env(identities, ServiceConfig(kind="fastapi", auth={"header_format": "Bearer {token}"})), "PATH": "/usr/bin:/bin",
+               "PYTHONPATH": str(tmp_path / "nonexistent"),         # the app is NOT importable: only HTTP can reach it
+               "QA_TEST_LEVEL": "service", "QA_BASE_URL": f"http://127.0.0.1:{port}"}
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(gen)], check=False, cwd=tmp_path / "tests", env=env,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+        assert "2 passed" in r.stdout
+    finally:
+        server.terminate()
+        server.wait(timeout=10)

@@ -33,6 +33,7 @@ class PytestConventions:
     python: str = "3.12"
     project_root: str = ""      # Python project folder inside the repo ("" = repo root); pytest runs from here
     seed: list[dict] = field(default_factory=list)   # API calls that create known test data before the tests (product config `seed`)
+    mailbox: bool = False                            # the product has an SMTP simulator dependency: tests get `qa_mailbox`
 
     def by_tenant(self) -> dict[str, list[Identity]]:
         out: dict[str, list[Identity]] = {}
@@ -174,6 +175,14 @@ def find_asgi_app(repo: Path) -> str | None:
         return None
     _, mod, name = min(hits)
     return f"from {mod.removesuffix('.__init__')} import {name}"
+
+
+SERVICE_LEVEL = " @service"   # suffix of results from tests run against the started product (HTTP), as opposed to in-process
+
+
+def base_test_id(test_id: str) -> str:
+    """The test id without its level suffix: the same generated test runs in-process and against the running service."""
+    return test_id.removesuffix(SERVICE_LEVEL)
 
 
 @dataclass

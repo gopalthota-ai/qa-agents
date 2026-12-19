@@ -43,12 +43,21 @@ def stub_service(name: str, port: int, body: dict[str, Any], delay_s: float = 0.
                        env={"STUB_JSON": json.dumps(body), "STUB_DELAY_S": str(delay_s), "STUB_PORT": str(port), "STUB_MODE": mode}, cpus=0.5, memory_mb=256)
 
 
+def smtp_service(name: str, http_port: int = 8025, faults: dict[str, Any] | None = None) -> ServiceSpec:
+    """The SMTP simulator (plugins/_sdk/smtp_sim.py): SMTP on 2525, its HTTP API (messages, faults, health) on `http_port`."""
+    from plugins._sdk.smtp_sim import SERVER, SMTP_PORT
+    return ServiceSpec(name=name, image=STUB_IMAGE, command=["python3", "-c", SERVER], port=http_port, health_path="/",
+                       env={"HTTP_PORT": str(http_port), "SMTP_PORT": str(SMTP_PORT), "SMTP_FAULTS": json.dumps(faults or {})}, cpus=0.5, memory_mb=256)
+
+
 def dependency_services(deps: list[dict[str, Any]]) -> list[ServiceSpec]:
     """`dependencies` from the product config -> services. Supported: {name, kind, port, env, stub: {json, delay_s}} or {name, image, command, port, env, health_path}."""
     out: list[ServiceSpec] = []
     for d in deps:
         port = int(d.get("port", 9000))
-        if d.get("stub") is not None:
+        if d.get("kind") == "smtp" or (d.get("stub") or {}).get("mode") == "smtp":
+            out.append(smtp_service(d["name"], port, (d.get("stub") or {}).get("faults") or {}))
+        elif d.get("stub") is not None:
             st = d["stub"] or {}
             out.append(stub_service(d["name"], port, st.get("json") or {}, float(st.get("delay_s", 0)), str(st.get("mode", "json"))))
         elif d.get("image"):
@@ -64,6 +73,16 @@ def dependency_env(deps: list[dict[str, Any]], host_for: dict[str, str] | None =
     for d in deps:
         var = d.get("env")
         if not var:
+            continue
+        if d.get("kind") == "smtp":
+            # the product sends to SMTP on 2525; tests read and steer the simulator through its HTTP API (QA_MAILBOX_URL)
+            from plugins._sdk.smtp_sim import SMTP_PORT
+            host = (host_for or {}).get(d["name"], d["name"])
+            env[str(var)] = str(d["url"]).format(host=host, port=SMTP_PORT) if d.get("url") else f"{host}:{SMTP_PORT}"
+            for key, value in (("env_host", host), ("env_port", str(SMTP_PORT))):
+                if d.get(key):
+                    env[str(d[key])] = value
+            env["QA_MAILBOX_URL"] = f"http://{d['name']}:{int(d.get('port', 8025))}"
             continue
         target = (host_for or {}).get(d["name"], f"{d['name']}:{int(d.get('port', 9000))}")
         if d.get("url"):   # full connection string, e.g. postgresql+asyncpg://qa:qa@{host}/qa

@@ -80,7 +80,7 @@ def test_generated_file_brings_its_own_client_fixture_when_the_project_has_none(
     from plugins.pytest_plugin.generator import harness_conftest
     conv = PytestConventions(app_import="from app.main import app")
     out = harness_conftest(conv)
-    assert "def client():" in out and "return TestClient(app, raise_server_exceptions=False)" in out and "import pytest" in out
+    assert "def client():" in out and "yield TestClient(app, raise_server_exceptions=False)" in out and "QA_TEST_LEVEL" in out and "import pytest" in out
     compile(out, "conftest.py", "exec")
     assert "def client" not in render_file(["def test_a(client):\n    assert client.get('/').status_code < 500\n"], conv, False)
 

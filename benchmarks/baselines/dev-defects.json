@@ -1,0 +1,63 @@
+{
+ "rows": [
+  {
+   "product": "ref-app-py",
+   "prd": "invoice-export",
+   "requirements": 3,
+   "completeness_items": 5,
+   "designed_cases": 9,
+   "generated_executed": 25,
+   "generated_passed": 25,
+   "coverage": {
+    "R1": "PARTIAL",
+    "R2": "PARTIAL",
+    "R3": "NOT_RUN"
+   },
+   "verified_requirements": 0,
+   "mutants": 7,
+   "killed": 7,
+   "mutation_score": 1.0,
+   "missed_defects": [],
+   "release": "HOLD",
+   "note": ""
+  },
+  {
+   "product": "ref-app-py",
+   "prd": "orders-and-invoicing",
+   "requirements": 6,
+   "completeness_items": 6,
+   "designed_cases": 36,
+   "generated_executed": 34,
+   "generated_passed": 34,
+   "coverage": {
+    "OR-1": "PARTIAL",
+    "OR-2": "NOT_RUN",
+    "OR-3": "PARTIAL",
+    "OR-4": "PARTIAL",
+    "OR-5": "PARTIAL",
+    "OR-6": "NOT_RUN"
+   },
+   "verified_requirements": 0,
+   "mutants": 40,
+   "killed": 24,
+   "mutation_score": 0.6,
+   "missed_defects": [
+    "app/billing.py:15 fee_for: literal 250 \u2192 251",
+    "app/billing.py:20 issue_invoice: the raise under `if order is None` is removed",
+    "app/billing.py:19 issue_invoice: SQL `WHERE id = ?` matches every row",
+    "app/billing.py:24 issue_invoice: literal 10000 \u2192 10001",
+    "app/billing.py:22 issue_invoice: SQL `WHERE id = ?` matches every row",
+    "app/invoices.py:38 invoice_order: SQL `WHERE id = ?` matches every row",
+    "app/tenants.py:23 get_tenant: literal 403 \u2192 404",
+    "app/billing.py:20 issue_invoice: the raise under `if order is None` is removed",
+    "app/billing.py:19 issue_invoice: SQL `WHERE id = ?` matches every row",
+    "app/billing.py:24 issue_invoice: literal 10000 \u2192 10001"
+   ],
+   "release": "HOLD",
+   "note": ""
+  }
+ ],
+ "mutants": 47,
+ "killed": 31,
+ "mutation_score": 0.66
+}
