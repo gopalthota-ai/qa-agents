@@ -88,3 +88,5 @@ details.why .whybody p { margin: 2px 0 8px; }
 
 .tabs.small a { cursor: pointer; font-size: 13px; }
 .tabs.small .badge { margin-left: 4px; }
+
+.labelform { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }

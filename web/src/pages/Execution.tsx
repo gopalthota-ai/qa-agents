@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { post } from "../api";
 import { Badge, Card, ErrorLine, Table, useApi } from "../ui";
 
 // failure causes in plain words; "confirmed" means the evidence established the cause, otherwise it is for triage
@@ -8,9 +10,59 @@ const CAUSE: Record<string, [string, string]> = {
   FLAKY: ["warn", "flaky"], UNKNOWN: ["warn", "needs review"],
 };
 const ORDER = Object.keys(CAUSE);
+const FAILED = ["FAIL", "ERROR"];
+
+// a person's verdict on what really caused a failure; these become training examples for the failure classifier
+// the form starts empty rather than on the classifier's answer: a label that disagrees with it is the most useful one
+function LabelCell({ pid, id, testId, current, classes, onSaved }: {
+  pid: string; id: string; testId: string; current?: any; classes: string[]; onSaved: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState<string>(current?.label || "");
+  const [reason, setReason] = useState<string>(current?.reason || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await post(`/products/${pid}/executions/${id}/labels`, { test_id: testId, label, reason });
+      setOpen(false);
+      onSaved();
+    } catch (e: any) {
+      setError(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <span>
+        {current ? <span title={`${current.reason} (${current.by})`}><span className={`badge ${CAUSE[current.label]?.[0] || "muted"}`}>{CAUSE[current.label]?.[1] || current.label}</span>{" "}</span> : null}
+        <button className="link" onClick={() => setOpen(true)}>{current ? "change" : "Label"}</button>
+      </span>
+    );
+  return (
+    <div className="labelform">
+      <select value={label} onChange={(e) => setLabel(e.target.value)} aria-label="What really caused it">
+        <option value="" disabled>What really caused it?</option>
+        {classes.map((k) => <option key={k} value={k}>{CAUSE[k]?.[1] || k} ({k})</option>)}
+      </select>
+      <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="The fact that decides it" aria-label="Reason" />
+      <span>
+        <button disabled={busy || !label || !reason.trim()} onClick={save}>{busy ? "Saving…" : "Save"}</button>{" "}
+        <button className="link" onClick={() => setOpen(false)}>cancel</button>
+      </span>
+      <ErrorLine error={error} />
+    </div>
+  );
+}
 
 export function ExecutionView({ pid, id }: { pid: string; id: string }) {
   const { data: x, error } = useApi<any>(`/products/${pid}/executions/${id}`);
+  const lab = useApi<any>(`/products/${pid}/executions/${id}/labels`);
+  const labels: Record<string, any> = lab.data?.labels || {};
+  const classes: string[] = lab.data?.classes || [];
   if (error) return <ErrorLine error={error} />;
   if (!x) return <p className="muted">Loading…</p>;
   const cls: Record<string, any> = Object.fromEntries((x.classifications || []).map((c: any) => [c.test_id, c]));
@@ -91,8 +143,12 @@ export function ExecutionView({ pid, id }: { pid: string; id: string }) {
         </Card>
       )}
       <Card title={`Results (${x.results?.length || 0})`}>
+        {classes.length > 0 && (x.results || []).some((r: any) => FAILED.includes(r.status)) && (
+          <p className="muted">Label a failure with what really caused it. Labels train the failure classifier
+            (<code>qa models training-data</code>); the most useful are the ones where the classifier was wrong.</p>
+        )}
         <Table
-          cols={["Test", "Status", "Cause", "Verifier", "Message"]}
+          cols={["Test", "Status", "Cause", "Your label", "Verifier", "Message"]}
           rows={(x.results || []).map((r: any) => {
             const c = cls[r.test_id];
             return [<code>{r.test_id}</code>, <Badge v={r.status} />,
@@ -104,6 +160,10 @@ export function ExecutionView({ pid, id }: { pid: string; id: string }) {
                   {!(c.evidence || []).length && <p className="muted">rules: {(c.signals || []).join(", ")}</p>}
                 </details>
               ) : r.status === "PASS" ? "" : <span className="muted">-</span>,
+              FAILED.includes(r.status) && classes.length ? (
+                <LabelCell key={`${r.test_id}:${labels[r.test_id]?.at || ""}`} pid={pid} id={id} testId={r.test_id} current={labels[r.test_id]}
+                  classes={classes} onSaved={lab.reload} />
+              ) : "",
               <Badge v={r.verifier_verdict} />, (r.message || "").slice(0, 260)];
           })}
         />

@@ -534,6 +534,36 @@ def execution(product_id: str, exec_id: str, p: Annotated[Principal, Depends(pri
     return json.loads(hit.read_text())
 
 
+class LabelIn(BaseModel):
+    test_id: str = Field(min_length=1, max_length=500)
+    label: str = Field(min_length=1, max_length=40)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/v1/products/{product_id}/executions/{exec_id}/labels")
+def execution_labels(product_id: str, exec_id: str, p: Annotated[Principal, Depends(principal)]) -> dict:
+    """Labels people recorded for this run's failures, by test id (the latest per test)."""
+    from qa_core.training import MODEL_CLASSES, LabelError, find_report, labels_for
+
+    ws_dir = svc_for(p).workspace
+    try:
+        find_report(ws_dir, product_id, exec_id)
+    except LabelError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"classes": list(MODEL_CLASSES), "labels": labels_for(ws_dir, exec_id)}
+
+
+@app.post("/api/v1/products/{product_id}/executions/{exec_id}/labels")
+def execution_label(product_id: str, exec_id: str, body: LabelIn, p: Annotated[Principal, Depends(writer)]) -> dict:
+    """Record what really caused a failed test. The label is attributed to the token's name."""
+    from qa_core.training import LabelError, label_failure
+
+    try:
+        return label_failure(svc_for(p).workspace, product_id, exec_id, body.test_id, body.label, body.reason, p.name)
+    except LabelError as e:
+        raise HTTPException(404 if "not found" in str(e) else 400, str(e)) from e
+
+
 # -- releases, waivers, defects -------------------------------------------------------------------------------
 class ReleaseIn(BaseModel):
     candidate: str = "HEAD"
