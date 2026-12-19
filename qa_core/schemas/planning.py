@@ -204,6 +204,13 @@ class SpecialistTest(QAModel):
     stage: str = "before release"   # PRD review | development | CI on every change | before release | after release
 
 
+class Calculation(QAModel):
+    """One step of a specialist's arithmetic (capacity, backlog, recovery), with where its inputs came from."""
+    metric: str
+    value: str
+    basis: str = ""          # "from EM-7", "assumption: peak is 10× average", "derived: backlog ÷ net drain rate"
+
+
 class SpecialistPlan(QAModel):
     """A specialist test architect's view of the PRD (performance, security, reliability, data integrity, UX, AI quality)."""
     role: str
@@ -222,6 +229,7 @@ class SpecialistPlan(QAModel):
     exit_criteria: list[str] = Field(default_factory=list)
     metrics: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
+    calculations: list[Calculation] = Field(default_factory=list)
 
 
 class Transition(QAModel):

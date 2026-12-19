@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 from qa_core import requirements as req_mod
-from qa_core.schemas.planning import Requirement, SpecialistItem, SpecialistPlan, SpecialistTest
+from qa_core.schemas.planning import Calculation, Requirement, SpecialistItem, SpecialistPlan, SpecialistTest
 
 MONEY = re.compile(r"\b(pay(ment|s|ing)?|billing|invoice|refund|subscri(be|ption)s?|charge[sd]?|checkout|price|plan)\b", re.IGNORECASE)
 PERSONAL = re.compile(r"\b(personal data|pii|e-?mail(?: address)?|phone|date of birth|address|name|gdpr|consent)\b", re.IGNORECASE)
@@ -58,9 +58,64 @@ def _endpoints(reqs: list[Requirement], ids: list[str] | None = None) -> list[st
     return out
 
 
+# -- capacity arithmetic --------------------------------------------------------------------------------
+RATE = re.compile(r"\b([\d][\d,]*(?:\.\d+)?)\s*(million|thousand|billion|[kmb])?\s+([a-z]+(?:\s[a-z]+)?)\s+(?:per|a|an|each|every|/)\s*(second|minute|hour|day|week|month)\b",
+                  re.IGNORECASE)
+PER_SECOND = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800, "month": 2_592_000}
+SCALE = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "b": 1e9}
+PEAK = re.compile(r"\bpeak\b[^.]*?\b([\d][\d,]*)\s*(?:x|times)\b|\b([\d][\d,]*)\s*(?:x|times)\b[^.]*\bpeak\b", re.IGNORECASE)
+SIZE = re.compile(r"\b([\d][\d,]*(?:\.\d+)?)\s*(kb|mb|kilobytes?|megabytes?)\b", re.IGNORECASE)
+
+
+def _num(x: float) -> str:
+    return f"{x:,.0f}" if x >= 10 else f"{x:,.2f}"
+
+
+def capacity_model(reqs: list[Requirement], email: bool) -> tuple[list[Calculation], list[str]]:
+    """Throughput, peak, stress, payload and backlog recovery from the volumes the PRD states. Every assumed input is labelled."""
+    rates = []
+    for r in reqs:
+        for m in RATE.finditer(r.text):
+            n = float(m.group(1).replace(",", "")) * SCALE.get((m.group(2) or "").lower(), 1)
+            rates.append((r.id, n, m.group(3).lower(), m.group(4).lower()))
+    if not rates:
+        return [], []
+    rid, n, what, per = max(rates, key=lambda x: x[1] / PER_SECOND[x[3]])
+    text = " ".join(r.text for r in reqs)
+    avg = n / PER_SECOND[per]
+    calc = [Calculation(metric=f"stated volume ({what})", value=f"{_num(n)} per {per}", basis=f"from {rid}"),
+            Calculation(metric="average throughput", value=f"{_num(avg)} per second", basis=f"{_num(n)} ÷ {PER_SECOND[per]:,} seconds in a {per}")]
+    assumptions = []
+    pk = PEAK.search(text)
+    mult = float((pk.group(1) or pk.group(2)).replace(",", "")) if pk else 10.0
+    if not pk:
+        assumptions.append("peak traffic is 10× the average (not stated in the PRD)")
+    peak, stress = avg * mult, avg * mult * 2
+    calc += [Calculation(metric="peak throughput", value=f"{_num(peak)} per second", basis=("from the PRD" if pk else "assumption") + f": peak is {mult:g}× average"),
+             Calculation(metric="stress level", value=f"{_num(stress)} per second", basis="2× peak, to find the breaking point")]
+    if email:
+        sz = SIZE.search(text)
+        kb = (float(sz.group(1).replace(",", "")) * (1024 if sz.group(2).lower().startswith("m") else 1)) if sz else 100.0
+        if not sz:
+            assumptions.append("an average message is 100 KB (not stated in the PRD)")
+        per_day = avg * 86400 * kb / 1024 / 1024
+        calc.append(Calculation(metric="daily message payload", value=f"{_num(per_day)} GB" if per_day < 1024 else f"{per_day / 1024:,.1f} TB",
+                                basis=f"{_num(avg * 86400)} messages × {kb:g} KB"))
+    outage_min, capacity_mult = 30, 1.5
+    assumptions += [f"an outage of a dependency lasts {outage_min} minutes while traffic continues at peak",
+                    f"after recovery the system processes {capacity_mult:g}× peak until the backlog is gone"]
+    backlog = peak * outage_min * 60
+    net = peak * capacity_mult - peak
+    calc += [Calculation(metric=f"backlog after a {outage_min}-minute outage", value=f"{_num(backlog)} {what}", basis=f"{_num(peak)}/s × {outage_min * 60:,} s"),
+             Calculation(metric="net drain rate after recovery", value=f"{_num(net)} per second", basis=f"{capacity_mult:g}× peak capacity − peak incoming traffic"),
+             Calculation(metric="time to clear the backlog", value=f"{backlog / net / 60:,.0f} minutes", basis="backlog ÷ net drain rate; compare with the agreed recovery objective")]
+    return calc, assumptions
+
+
 # -- performance -----------------------------------------------------------------------------------------
 def performance(reqs: list[Requirement], slos: dict, no_code: bool) -> SpecialistPlan:
     perf_ids = _ids(reqs, tag="performance")
+    calcs, calc_assumptions = capacity_model(reqs, email=bool(re.search(r"\be-?mails?\b", " ".join(r.text for r in reqs), re.IGNORECASE)))
     facts = {r.id: req_mod.facts_of(r.text) for r in reqs}
     stated = [(r.id, d) for r in reqs for d in facts[r.id].durations] + [(r.id, facts[r.id].percentile) for r in reqs if facts[r.id].percentile]
     volumes = [(r.id, v) for r in reqs for v in facts[r.id].volumes]
@@ -134,6 +189,12 @@ def performance(reqs: list[Requirement], slos: dict, no_code: bool) -> Specialis
                         *(["duplicate processing under retry (should be zero)"] if inbound else [])]
         if not stated:
             plan.assumptions.append("no targets in the PRD: the workload model uses the product SLO where configured, otherwise records a baseline")
+    if calcs:
+        plan.calculations = calcs
+        plan.assumptions += calc_assumptions
+        if plan.verdict == "NOT_NEEDED":
+            plan.verdict, plan.verdict_why = "BASELINE", "the PRD states volumes; capacity must be measured against them"
+        plan.gaps.append("What recovery time is acceptable after an outage (how fast must a backlog clear), and what is the real peak?")
     plan.summary = {"NEEDED": "Performance targets are stated; the plan measures them under realistic load.",
                     "BASELINE": "No targets are stated, so the plan measures a baseline and asks the product owner for targets before release.",
                     "NOT_NEEDED": "Nothing in this PRD changes the performance profile."}[plan.verdict]
@@ -231,7 +292,8 @@ def reliability(reqs: list[Requirement], open_questions: list[str], no_code: boo
     plan = SpecialistPlan(role="Reliability and Resilience Architect", area="reliability", model_title="Failure modes")
     outside, failure, jobs, idem = _ids(reqs, OUTSIDE), _ids(reqs, tag="failure"), _ids(reqs, JOBS), _ids(reqs, tag="idempotency")
     plan.findings = (_quotes(reqs, req_mod.TAGS["failure"], 4) + _quotes(reqs, OUTSIDE, 4))[:6]
-    if not (outside or failure or jobs):
+    asynchronous = _ids(reqs, ASYNC)
+    if not (outside or failure or jobs or asynchronous):
         plan.verdict, plan.verdict_why = "NOT_NEEDED", "no outside services, background work or failure behaviour in this PRD"
         plan.summary = "Nothing in this PRD depends on other services or background work."
         return plan
@@ -240,6 +302,7 @@ def reliability(reqs: list[Requirement], open_questions: list[str], no_code: boo
         r = next(x for x in reqs if x.id == rid)
         names = [m.group(0).lower() for m in OUTSIDE.finditer(r.text) if not re.match(r"webhooks?|callbacks?|external|api of", m.group(0), re.IGNORECASE)]
         name = names[0] if names else ("the provider sending webhooks" if INBOUND.search(r.text) else "the outside service")
+        name = SERVICE_NAMES.get(re.sub(r"-", "", name), name)
         services.setdefault(name, []).append(rid)
     named = [n for n in services if not n.startswith("the ")]
     if len(named) == 1:      # the PRD names one provider: unnamed webhook/outside requirements are about it
@@ -250,13 +313,13 @@ def reliability(reqs: list[Requirement], open_questions: list[str], no_code: boo
         plan.model.append(SpecialistItem(title=f"{name} slow or down", requirement_ids=ids, reference="dependency failure",
                                          detail="calls time out or fail" + ("; inbound deliveries stop, then arrive late and in a burst" if inbound else ""),
                                          test="stub latency and outage; the product times out, reports a clear error and recovers"))
-    if idem or outside:
+    if (idem or outside) and not asynchronous:      # asynchronous processing adds the fuller "Duplicate message" mode instead
         plan.model.append(SpecialistItem(title="Retries and duplicate deliveries", detail="the same request or event arrives twice after a timeout",
                                          requirement_ids=sorted({*idem, *outside}), reference="at-least-once delivery",
                                          test="deliver the same event twice and after a timeout; state changes once"))
-    for rid in jobs:
+    if jobs:
         plan.model.append(SpecialistItem(title="Background job fails midway or runs twice", detail="a crash or restart leaves partial work, or two instances overlap",
-                                         requirement_ids=[rid], reference="job recovery", test="kill the job midway and run two at once; the result is complete and not duplicated"))
+                                         requirement_ids=jobs, reference="job recovery", test="kill the job midway and run two at once; the result is complete and not duplicated"))
     plan.verdict = "NEEDED" if (failure or outside) else "BASELINE"
     plan.verdict_why = "the feature depends on " + ", ".join(x for x in ["outside services" if outside else "", "background work" if jobs else ""] if x) + \
         " and will meet their failures in production"
@@ -280,10 +343,51 @@ def reliability(reqs: list[Requirement], open_questions: list[str], no_code: boo
     plan.entry_criteria = ["expected behaviour on failure agreed (the open questions answered)"]
     plan.exit_criteria = ["every failure mode above has a passing test", "recovery verified after each chaos experiment", "no duplicate effects under retry"]
     plan.metrics = ["recovery time after a dependency outage", "errors shown to users during the outage", "duplicate effects (should be zero)"]
+    if asynchronous:
+        _asynchronous(plan, asynchronous)
     plan.summary = f"{len(plan.model)} failure modes from the PRD's dependencies and background work, each with a test."
     if no_code:
         plan.assumptions.append("no code yet: fault-injection tests are written once the repository is attached")
     return plan
+
+
+SERVICE_NAMES = {"email": "the email provider or receiving mail servers", "emails": "the email provider or receiving mail servers",
+                 "sms": "the SMS provider", "model": "the AI model provider", "llm": "the AI model provider", "oauth": "the identity provider"}
+ASYNC = re.compile(r"\b(queues?|workers?|background|asynchronous\w*|async|events?|consumers?|producers?|kafka|sqs|rabbitmq|pub/?sub|streams?|"
+                   r"webhooks?|returns? 202|202 accepted|eventual\w*)\b", re.IGNORECASE)
+# distributed-systems failure modes for asynchronous processing: (title, detail, test)
+ASYNC_MODES = [
+    ("Duplicate message", "the same message is delivered twice (at-least-once delivery)", "deliver it twice; one business effect"),
+    ("Out-of-order events", "a later event is processed before an earlier one", "reorder two events for the same item; the final state is correct"),
+    ("Delayed processing", "a message waits in the queue far longer than usual", "delay one message; the result appears within the agreed time, or is reported late"),
+    ("Worker crash mid-processing", "the worker dies after doing part of the work", "kill the worker mid-message; the message is redone once, nothing is lost or doubled"),
+    ("Queue unavailable", "the broker is down when the request arrives", "stop the queue; requests are kept durably or clearly refused, never silently dropped"),
+    ("Poison message", "one message always fails", "send a malformed message; it is set aside (dead-letter) without blocking the others"),
+    ("Retry exhaustion", "retries run out", "fail a message until retries end; it reaches a defined failed state that someone can see"),
+    ("Dead-letter replay", "set-aside messages are replayed after a fix", "replay the dead-letter queue; each message takes effect once"),
+    ("Backpressure", "messages arrive faster than they can be processed", "send above capacity; latency grows but the system stays up and drains afterwards"),
+    ("Consumer restart", "a deploy restarts consumers while messages are in flight", "restart consumers under load; no message is lost or processed twice"),
+    ("Message format change", "producers and consumers run different versions during a rollout", "send old-format and new-format messages to the new consumer; both are handled"),
+]
+
+
+def _asynchronous(plan: SpecialistPlan, ids: list[str]) -> None:
+    """Failure modes of asynchronous processing, and the end-to-end check a 202 response does not give."""
+    plan.verdict = "NEEDED"
+    plan.verdict_why = (plan.verdict_why + "; " if plan.verdict_why else "") + f"work is processed asynchronously ({', '.join(ids)}), so delivery is at-least-once and order is not guaranteed"
+    for title, detail, test in ASYNC_MODES:
+        plan.model.append(SpecialistItem(title=title, detail=detail, requirement_ids=ids, reference="asynchronous processing", test=test))
+    plan.tests.insert(0, SpecialistTest(name="End-to-end outcome checks", priority="P1", stage="CI on every change",
+                                        why="an accepted request (202) only proves the work was queued; the business outcome is what the requirement asks for",
+                                        how="after each request, wait for and assert the final outcome (stored state, emitted event, delivered message), not the response"))
+    plan.tests.insert(1, SpecialistTest(name="Asynchronous failure tests", priority="P1", stage="before release",
+                                        why="duplicates, reordering, crashes and poison messages happen in production by design, not by accident",
+                                        how="inject each failure mode above with a controllable broker or test doubles; check outcomes and that nothing is lost or doubled"))
+    plan.gaps += ["How long may it take for the result to be visible (eventual-consistency target)?",
+                  "Is there a dead-letter queue, who watches it, and how are messages replayed?",
+                  "Does processing need to keep order (per customer, per item), or is any order acceptable?"]
+    plan.metrics += ["queue depth and age of the oldest message", "messages dead-lettered", "end-to-end latency from request to outcome"]
+    plan.tools.append("a controllable broker in the test environment (or test doubles) that can delay, reorder, duplicate and drop messages")
 
 
 # -- data integrity ---------------------------------------------------------------------------------------

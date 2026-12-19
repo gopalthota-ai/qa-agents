@@ -405,6 +405,12 @@ function SpecialistsCard({ plans, reqs }: { plans: any[]; reqs: any[] }) {
                 rows={sp.model.map((m: any) => [<strong>{m.title}</strong>, m.detail, ids(m.requirement_ids), m.reference, m.test])} />
             </>
           )}
+          {(sp.calculations || []).length > 0 && (
+            <>
+              <h3>Capacity model</h3>
+              <Table cols={["", "Value", "Where it comes from"]} rows={sp.calculations.map((c: any) => [<strong>{c.metric}</strong>, c.value, c.basis])} />
+            </>
+          )}
           <h3>Tests</h3>
           <Table cols={["Priority", "Test", "Why", "How", "When"]}
             rows={(sp.tests || []).map((t: any) => [<Badge v={t.priority} />, <strong>{t.name}</strong>, t.why, t.how, t.stage])} />

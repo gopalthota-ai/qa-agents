@@ -203,6 +203,9 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
             if sp.model:
                 md += [f"{sp.model_title}:", "", "| | detail | requirements | reference | covered by |", "|---|---|---|---|---|",
                        *[f"| **{m.title}** | {m.detail} | {', '.join(m.requirement_ids)} | {m.reference} | {m.test} |" for m in sp.model], ""]
+            if sp.calculations:
+                md += ["Capacity model:", "", "| | value | where it comes from |", "|---|---|---|",
+                       *[f"| **{c.metric}** | {c.value} | {c.basis} |" for c in sp.calculations], ""]
             md += ["Tests:", "", "| priority | test | why | how | when |", "|---|---|---|---|---|",
                    *[f"| {t.priority} | **{t.name}** | {t.why} | {t.how} | {t.stage} |" for t in sp.tests], ""]
             for label, items in (("Questions for the product owner", sp.gaps), ("Environment and data", sp.environment), ("Tools", sp.tools),
