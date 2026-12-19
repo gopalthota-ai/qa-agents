@@ -1,5 +1,5 @@
 # qa-agents API + web UI + aiagentgalaxy portal shell. Build from the repository root:
-#   docker build -f deployment/Dockerfile -t qa-agents:0.6.9 .
+#   docker build -f deployment/Dockerfile -t qa-agents:0.7.0 .
 FROM node:20-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json* ./
