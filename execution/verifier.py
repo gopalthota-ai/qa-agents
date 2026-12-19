@@ -140,11 +140,12 @@ def verify(result: ExecutionResult, evidence: list[Evidence], read: Any, test_so
     checks: list[str] = []
     entries = _report_entries(evidence, read)
     verdict = "VERIFIED"
-    key_candidates = [result.test_id, result.test_id.split("::", 1)[-1], result.test_id.split("::")[-1]]
+    tid = result.test_id.removesuffix(" @service")      # the same test at service level is reported under its plain id
+    key_candidates = [tid, tid.split("::", 1)[-1], tid.split("::")[-1]]
     reported = next((entries[k] for k in key_candidates if k in entries), None)
-    if reported is None and result.test_id.startswith("test:"):
+    if reported is None and tid.startswith("test:"):
         # pytest names tests relative to the folder it ran from (a project in a subfolder: `tests/x.py::t` for `backend/tests/x.py::t`)
-        rid = result.test_id[len("test:"):]
+        rid = tid[len("test:"):]
         reported = next((v for k, v in entries.items() if k.startswith("test:") and rid.endswith("/" + k[len("test:"):])), None)
     if reported is None:
         verdict = "UNVERIFIED"

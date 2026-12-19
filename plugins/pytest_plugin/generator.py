@@ -128,8 +128,12 @@ def harness_conftest(conv: PytestConventions) -> str | None:
         parts.append(NO_POOL_CONFTEST)
     fixtures = ""
     if not conv.client_fixture and conv.app_import:
-        fixtures += ("@pytest.fixture\ndef client():\n    from fastapi.testclient import TestClient\n"
-                     f"    {conv.app_import}\n    return TestClient({conv.app_import.rsplit(' ', 1)[-1]}, raise_server_exceptions=False)\n\n\n")
+        fixtures += ("@pytest.fixture\ndef client():\n"
+                     "    \"\"\"In-process by default; against the started product over HTTP when the run is at service level.\"\"\"\n"
+                     "    import os\n    if os.environ.get(\"QA_TEST_LEVEL\") == \"service\":\n"
+                     "        import httpx\n        with httpx.Client(base_url=os.environ[\"QA_BASE_URL\"], timeout=30) as c:\n            yield c\n        return\n"
+                     "    from fastapi.testclient import TestClient\n"
+                     f"    {conv.app_import}\n    yield TestClient({conv.app_import.rsplit(' ', 1)[-1]}, raise_server_exceptions=False)\n\n\n")
     for ident in conv.identities:
         if ident.fixture.startswith("qa_user_"):
             env = "QA_IDENTITY_" + ident.fixture[len("qa_user_"):].upper()
@@ -163,9 +167,13 @@ def _seed_fixture(conv: PytestConventions) -> str:
 def qa_seed():
     """Known test data, created once per run from the product's seed steps; returns the saved values (ids)."""
     import os
-    from fastapi.testclient import TestClient
-    {conv.app_import}
-    client = TestClient({app_name}, raise_server_exceptions=False)
+    if os.environ.get("QA_TEST_LEVEL") == "service":
+        import httpx
+        client = httpx.Client(base_url=os.environ["QA_BASE_URL"], timeout=30)
+    else:
+        from fastapi.testclient import TestClient
+        {conv.app_import}
+        client = TestClient({app_name}, raise_server_exceptions=False)
     header = os.environ.get("QA_IDENTITY_HEADER_NAME", "Authorization")
     saved = {{}}
     for i, step in enumerate({steps}):

@@ -20,7 +20,7 @@ from plugins._sdk import (
     docker_available,
     ensure_image,
 )
-from plugins._sdk.conventions import Identity, PytestConventions, discover_pytest
+from plugins._sdk.conventions import SERVICE_LEVEL, Identity, PytestConventions, discover_pytest
 from plugins._sdk.shell import copy_tree
 from plugins._sdk.stubs import dependency_env, dependency_services
 from plugins._sdk.sut import identity_slug
@@ -169,7 +169,8 @@ class PytestPlugin:
     # -- execution --------------------------------------------------------------------------------
     def build_job(self, bundle: Bundle, env: Environment, workspace_id: str, product_id: str, *, repo_root: Path | None = None,
                   selection: list[str] | None = None, capability_ids: list[str] | None = None, collect_only: bool = False,
-                  extra_env: dict[str, str] | None = None, dependencies: list[dict[str, Any]] | None = None, **_: Any) -> ExecutionJob:
+                  extra_env: dict[str, str] | None = None, dependencies: list[dict[str, Any]] | None = None, level: str = "in_process",
+                  service_spec: dict[str, Any] | None = None, **_: Any) -> ExecutionJob:
         if not self.image:
             raise RuntimeError("call prepare() first: no execution image")
         targets = list(selection or bundle.selection or [])
@@ -186,6 +187,18 @@ class PytestPlugin:
         # tests that reach the database need its schema: the project's own migrations, run against the job's throwaway database
         project_dir = (repo_root / proj) if (repo_root and proj) else repo_root
         migrate = "alembic upgrade head" if has_db and project_dir is not None and (project_dir / "alembic.ini").exists() else ""
+        services = dependency_services(deps)
+        level_env: dict[str, str] = {}
+        if level == "service":
+            # the started product (its own start command, migrations, middleware, lifespan, pools) answers the tests over HTTP
+            if not service_spec:
+                raise RuntimeError("service-level tests need the product running as a sandbox service (configure `service` for the product)")
+            from qa_core.schemas import ServiceSpec
+            spec = ServiceSpec.model_validate(service_spec)
+            spec = spec.model_copy(update={"env": {**spec.env, **dependency_env(deps)}})
+            services = [*services, spec]
+            level_env = {"QA_TEST_LEVEL": "service", "QA_BASE_URL": f"http://{spec.name}:{spec.port}"}
+            migrate = ""                                   # the service migrates its own database on start
         script = "set -o pipefail 2>/dev/null; " + " && ".join([
             copy_tree("/src", "/work/app"),
             "if [ -d /work/generated ]; then cp -R /work/generated/. /work/app/; fi",
@@ -197,10 +210,17 @@ class PytestPlugin:
         return ExecutionJob(workspace_id=workspace_id, product_id=product_id, plugin_id=self.meta.id, capability_ids=caps, safety_class=SafetyClass.BENIGN,
                             environment_id=env.id, image=self.image, command=["sh", "-c", script], inputs={f"generated/{p}": c for p, c in bundle.files.items()},
                             source_dir=str(repo_root) if repo_root else None, quota=ResourceQuota(cpus=1.0, memory_mb=1024, timeout_s=600),
-                            services=dependency_services(deps),
-                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {}), **dependency_env(deps)})
+                            services=services,
+                            env={"QA_ENV": env.id, "QA_BASE_URL": env.base_url or "", "PYTHONPATH": workdir, **(extra_env or {}), **dependency_env(deps), **level_env})
 
     def normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
+        out = self._normalize(job, evidence, read)
+        if job.env.get("QA_TEST_LEVEL") == "service":
+            for r in out:
+                r.test_id = r.test_id + SERVICE_LEVEL
+        return out
+
+    def _normalize(self, job: ExecutionJob, evidence: list[Evidence], read: Any) -> list[ExecutionResult]:
         report = next((e for e in evidence if e.labels.get("file") == "pytest-report.json"), None)
         out: list[ExecutionResult] = []
         if report is None:

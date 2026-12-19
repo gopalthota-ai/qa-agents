@@ -21,6 +21,7 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
+from plugins._sdk.conventions import base_test_id
 from plugins._sdk.sut import auth_env, build_service, detect_service, from_config, identity_env
 from qa_core.coverage import coverage_audit, release_effect, requirement_coverage
 from qa_core.kernel import build_kernel
@@ -66,6 +67,11 @@ class AutomationOptions:
     enable: list[str] = field(default_factory=list)   # opt-in executions: playwright | k6 | chaos | all
     approve_disruptive_by: str | None = None          # approver for disruptive (chaos) jobs in this run; creates an approval with a TTL
     approval_ttl_min: int = 30
+
+    @property
+    def service_level(self) -> bool:
+        """Also run the generated pytest suite against the started product over HTTP (opt in: enable "service")."""
+        return "all" in self.enable or "service" in self.enable
 
     def enabled(self, pid: str) -> bool:
         return "all" in self.enable or pid in self.enable or (pid == "playwright" and self.playwright_execute) or (pid == "k6" and self.k6_execute)
@@ -306,6 +312,7 @@ def full_selection(store, snap: Snapshot) -> dict[str, list[str]]:
 
 # -- execution ------------------------------------------------------------------------------------------
 def _test_id_candidates(meta_tests: dict[str, dict], result_id: str) -> dict | None:
+    result_id = base_test_id(result_id)
     if result_id in meta_tests:
         return meta_tests[result_id]
     tail = result_id.split("::", 1)[-1]
@@ -419,6 +426,13 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
             # configuration matrix: the same suite once per representative customer configuration (flags via the product's env variable)
             runs += [{"extra_env": c["env"], "capability_ids": ["configuration_combination", "feature_interaction"], "_config": c["label"]} for c in plan["cohort_configs"]]
             report.notes.append(f"configuration matrix: {len(plan['cohort_configs'])} customer configurations: " + "; ".join(c["label"] for c in plan["cohort_configs"]))
+        if pid == "pytest" and opts.service_level:
+            why = ensure_service(plan, repo_root, audit=kernel.ctx.audit)
+            if why:
+                report.notes.append(f"service-level tests not run: {why}")
+            else:
+                runs.append({"level": "service", "service_spec": plan["service"]["spec"]})
+                report.notes.append("generated API tests also run against the started product over HTTP (service level)")
         for extra in runs:
             config_label = extra.pop("_config", None)
             results, job = _execute(kernel, plugin, bundle, env, pkg, repo_root, plan_p, log, harness_only=(pid == "playwright" and not env.base_url),
@@ -613,7 +627,7 @@ def _function_source(bundle: Bundle, test_id: str) -> str | None:
     src = bundle.files.get(path) if path else None
     if not src:
         return None
-    name = test_id.split("::")[-1].split("[")[0]
+    name = base_test_id(test_id).split("::")[-1].split("[")[0]
     lines = src.splitlines()
     for i, ln in enumerate(lines):
         m = re.match(r"(\s*)(?:async\s+)?def " + re.escape(name) + r"\b", ln)

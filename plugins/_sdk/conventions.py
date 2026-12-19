@@ -176,6 +176,14 @@ def find_asgi_app(repo: Path) -> str | None:
     return f"from {mod.removesuffix('.__init__')} import {name}"
 
 
+SERVICE_LEVEL = " @service"   # suffix of results from tests run against the started product (HTTP), as opposed to in-process
+
+
+def base_test_id(test_id: str) -> str:
+    """The test id without its level suffix: the same generated test runs in-process and against the running service."""
+    return test_id.removesuffix(SERVICE_LEVEL)
+
+
 @dataclass
 class NodeConventions:
     root: str = "."
