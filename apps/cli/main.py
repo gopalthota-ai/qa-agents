@@ -417,6 +417,18 @@ def bench_requirements(kit: Annotated[Path, typer.Option("--kit", help="folder w
         console.print(f"written {out}")
 
 
+@bench_app.command("defects")
+def bench_defects(product: Annotated[list[str] | None, typer.Option("--product", help="only these examples/<product>")] = None,
+                  workspace: Path = Path(".tmp-docker-ws/bench-defects"), out: Path = Path("benchmarks/baselines")) -> None:
+    """PRD to caught defects, end to end: analyse each example PRD, generate and run tests in the sandbox, mutation-test the code behind
+    the requirements; reports coverage and the share of deliberate defects the generated tests catch. Needs Docker."""
+    from benchmarks.defects import render, run, save
+
+    agg = run(workspace.resolve(), product, progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    console.print(render(agg))
+    console.print(f"written {save(agg, out)}")
+
+
 @bench_app.command("regression")
 def bench_regression_cmd(folder: Path = Path("benchmarks/dev/scenarios"), only: Annotated[list[str] | None, typer.Option("--only")] = None,
                          all_scenarios: Annotated[bool, typer.Option("--all", help="every change/patch scenario, not only those with seeded defects")] = False,
