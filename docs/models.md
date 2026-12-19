@@ -78,10 +78,12 @@ uv run --extra train qa models train
 
 ```bash
 uv run --extra train qa models serve-trained                  # http://127.0.0.1:8081/v1, provider local-mlx
-uv run qa models eval-classifier --model local-mlx/mlx-community/Qwen3-8B-4bit
+uv run qa models eval-classifier --model local-mlx/default_model
 ```
 
-**6. Use it.** Set `QA_MODEL_CLASSIFIER=local-mlx/mlx-community/Qwen3-8B-4bit` while `serve-trained` is running.
+**6. Use it.** Set `QA_MODEL_CLASSIFIER=local-mlx/default_model` while `serve-trained` is running.
+
+Use the name `default_model`, not the base model's id. The MLX server applies the adapter only to the model it calls `default_model`. A request naming `mlx-community/Qwen3-8B-4bit` gets the plain base model, with no error.
 
 **How much data.** Under about 200 labelled failures, expect little or no gain, and a test split too small to show a real difference. The labelled dataset in this repository has 56 cases (42 train, 5 valid, 9 test).
 
@@ -91,3 +93,7 @@ Baseline on those 9 test cases:
 |---|---|
 | `qwen3:8b` | 0.44 |
 | `qwen3-coder:30b` | 0.67 |
+| `Qwen3-8B-4bit` + LoRA, 300 steps | 0.33 |
+| `Qwen3-8B-4bit` + LoRA, step 100 (lowest validation loss) | 0.33 |
+
+The fine-tuned model got 40 of its 42 training cases right but only 3 of the 9 test cases. With this little data it memorises the examples instead of learning the task. It is not worth using until there are a few hundred labels, from `qa models label` on real failures, covering every class. The training split here has no `CONTRACT_MISMATCH` or `SPECIFICATION_GAP` examples.
