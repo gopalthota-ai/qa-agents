@@ -1,6 +1,6 @@
 [project]
 name = "qa-agents"
-version = "0.6.9"
+version = "0.7.0"
 description = "Local-first, model-agnostic AI Quality Engineering platform: evidence-based delivery assurance across the full STLC."
 readme = "README.md"
 license = "Apache-2.0"
