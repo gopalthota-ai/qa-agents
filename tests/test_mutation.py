@@ -95,3 +95,16 @@ def test_sql_filter_is_widened_without_breaking_parameters():
     from qa_core.mutation import _widen
     assert _widen("SELECT * FROM invoices WHERE tenant_id = ? ORDER BY id") == "SELECT * FROM invoices WHERE (1=1 OR tenant_id = ?) ORDER BY id"
     assert _widen("UPDATE t SET a = 1 WHERE id = ? AND tenant_id = ?") == "UPDATE t SET a = 1 WHERE (1=1 OR id = ? AND tenant_id = ?)"
+
+
+def test_only_python_test_files_judge_mutants():
+    from qa_core.orchestration.automation_workflow import _mutation_test_files
+    from qa_core.schemas import ExecutionResult, StepStatus
+
+    def res(tid):
+        return ExecutionResult(job_id="j", test_id=tid, status=StepStatus.PASS)
+
+    results = [res("test:app/tests/test_orders.py::test_a"), res("test:app/tests/test_orders.py::test_b"),
+               res("test:app/tests/test_orders.py::test_a @service"), res("test:web/src/api.qa.test.ts::api works"),
+               res("contract:schemathesis::GET /orders")]
+    assert _mutation_test_files(results, lambda t: t.removeprefix("app/")) == ["tests/test_orders.py"]

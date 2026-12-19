@@ -184,21 +184,32 @@ import json, os, shutil, subprocess, sys, time
 W = os.environ.get("QA_WORK", "/work")
 spec = json.load(open(W + "/mutants.json"))
 tests, timeout = spec["tests"], int(spec.get("timeout", 60))
-def run(ids):
+last = {"output": ""}
+def run(ids, stop_early=True, limit=None):
     t0 = time.time()
+    if os.path.exists(W + "/r.json"):
+        os.remove(W + "/r.json")
     try:
-        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--json-report", "--json-report-file=" + W + "/r.json", *ids],
-                           capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([sys.executable, "-m", "pytest", "-q", *(["-x"] if stop_early else []), "-p", "no:cacheprovider",
+                            "--json-report", "--json-report-file=" + W + "/r.json", *ids],
+                           capture_output=True, text=True, timeout=limit or timeout)
     except subprocess.TimeoutExpired:
         return "timeout", [], time.time() - t0
+    last["output"] = (p.stdout + p.stderr)[-1500:]
     try:
         rep = json.load(open(W + "/r.json"))
     except Exception:
         return "error", [], time.time() - t0
     return p.returncode, rep.get("tests", []), time.time() - t0
-code, base, _ = run(tests)
+# baseline: every test, no early stop, a budget for the whole suite; only tests that pass here judge the mutants
+code, base, secs = run(tests, stop_early=False, limit=max(timeout * 5, 300))
 passing = [t["nodeid"] for t in base if t.get("outcome") == "passed"]
+# each mutant run gets a budget based on how long the passing tests took unmutated
+timeout = max(timeout, int(secs * 3) + 30)
 out = {"baseline_passing": passing, "baseline_total": len(base), "mutants": []}
+if not passing:
+    out["baseline_problem"] = ("the unmutated tests timed out" if code == "timeout" else
+                               "no test passed before any mutation" if base else "the tests did not run: " + last["output"])
 for m in spec["mutants"]:
     original = open(m["path"]).read()
     open(m["path"], "w").write(m["content"])
