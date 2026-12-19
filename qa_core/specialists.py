@@ -76,6 +76,12 @@ def capacity_model(reqs: list[Requirement], email: bool) -> tuple[list[Calculati
     rates = []
     for r in reqs:
         for m in RATE.finditer(r.text):
+            sentence = next((x for x in re.split(r"(?<=[.;])\s+", r.text) if m.group(0) in x), r.text)
+            before = r.text[max(0, m.start() - 40): m.start()]
+            # a cap ("at most 50,000 per day") or a per-customer quota is not the platform's volume
+            if re.search(r"\b(at most|up to|no more than|maximum|max\.?|limit\w*)\s*$", before, re.IGNORECASE) or \
+               re.search(r"\b(each|every|per)\s+(workspace|user|customer|account|tenant|team|project|seat)s?\b|\bon the \w+ plan\b", sentence, re.IGNORECASE):
+                continue
             n = float(m.group(1).replace(",", "")) * SCALE.get((m.group(2) or "").lower(), 1)
             rates.append((r.id, n, m.group(3).lower(), m.group(4).lower()))
     if not rates:
@@ -189,6 +195,9 @@ def performance(reqs: list[Requirement], slos: dict, no_code: bool) -> Specialis
                         *(["duplicate processing under retry (should be zero)"] if inbound else [])]
         if not stated:
             plan.assumptions.append("no targets in the PRD: the workload model uses the product SLO where configured, otherwise records a baseline")
+    if not calcs and plan.verdict != "NOT_NEEDED":
+        plan.gaps.append("What total volume must the platform handle (for example messages or requests per day across all customers)? "
+                         "Without it, capacity cannot be planned.")
     if calcs:
         plan.calculations = calcs
         plan.assumptions += calc_assumptions

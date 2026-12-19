@@ -456,7 +456,7 @@ function CompletenessCard({ c, reqs }: { c: any; reqs: any[] }) {
           <p className="muted">{KIND_LABEL[k][2]}</p>
           {c.items.filter((i: any) => i.kind === k).map((i: any) => (
             <details key={i.id} className="why">
-              <summary><Badge v={i.severity === "critical" ? "FAIL" : i.severity === "high" ? "HOLD" : "NOT_APPLICABLE"} /> {i.text}{" "}
+              <summary><Badge v={i.severity} /> {i.text}{" "}
                 <span className="muted">({i.requirement_ids.map((r: string) => <span key={r} title={text(r)}>{r} </span>)})</span></summary>
               <div className="whybody">
                 {i.why && <><strong>Why it matters</strong><p>{i.why}</p></>}

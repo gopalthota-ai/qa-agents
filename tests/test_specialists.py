@@ -92,3 +92,13 @@ def test_reliability_architect_covers_asynchronous_failure_modes():
     assert rel.tests[0].name == "End-to-end outcome checks" and "202" in rel.tests[0].why
     assert any("eventual-consistency" in g for g in rel.gaps)
     assert sum(m.title.startswith("Background job") for m in rel.model) == 1
+
+
+def test_quotas_and_caps_are_not_treated_as_platform_volume():
+    from qa_core.specialists import performance
+    text = "Q-1: Each workspace can send at most 50,000 emails per day on the Pro plan.\nQ-2: Campaigns are sent by background workers.\n"
+    reqs = R.extract(text, "x.md")
+    for r in reqs:
+        R.review(r, text)
+    p = performance(reqs, {}, no_code=True)
+    assert not p.calculations and any("total volume" in g for g in p.gaps)
