@@ -626,6 +626,13 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
     return final
 
 
+def _mutation_test_files(results: list[ExecutionResult], rel) -> list[str]:
+    """The Python test files that ran in process (other runners' tests, e.g. vitest, and service-level reruns are left out)."""
+    files = {base_test_id(r.test_id)[len("test:"):].split("::")[0] for r in results
+             if r.test_id.startswith("test:") and not r.test_id.endswith(" @service")}
+    return sorted(rel(f) for f in files if f.endswith(".py"))
+
+
 def _run_mutation(kernel, svc, snap, pkg, plugin, bundle: Bundle, env, repo_root: Path, plan: dict, results: list[ExecutionResult], log) -> dict[str, Any]:
     from intelligence.graph.model import EdgeType
     from plugins._sdk.conventions import python_project_root
@@ -657,8 +664,7 @@ def _run_mutation(kernel, svc, snap, pkg, plugin, bundle: Bundle, env, repo_root
     for m in mutants:
         m.path = rel(m.path)
     # the tests that ran: generated files and the selected existing tests, relative to the project folder pytest runs from
-    tests = sorted({rel(base_test_id(r.test_id)[len("test:"):].split("::")[0]) for r in results
-                    if r.test_id.startswith("test:") and not r.test_id.endswith(" @service")})
+    tests = _mutation_test_files(results, rel)
     if not tests:
         return {"note": "no executed pytest tests to judge mutants with", "mutants": len(mutants)}
     log(f"mutation: {len(mutants)} mutants in {len(targets)} file(s), judged by {len(tests)} test file(s)")
@@ -677,6 +683,9 @@ def _run_mutation(kernel, svc, snap, pkg, plugin, bundle: Bundle, env, repo_root
     outcomes = {m["id"]: m for m in rep.get("mutants", [])}
     out = score(mutants, outcomes)
     out["baseline_passing"] = len(rep.get("baseline_passing", []))
+    if rep.get("baseline_problem"):
+        out["note"] = "mutants not judged: " + rep["baseline_problem"]
+        log(f"mutation: {out['note'][:300]}")
     out["details"] = [{"id": m.id, "path": m.path, "line": m.line, "symbol": m.symbol, "operator": m.operator, "description": m.description,
                        "requirement_ids": m.requirement_ids, "outcome": outcomes.get(m.id, {}).get("outcome", "NOT_RUN"),
                        "killed_by": outcomes.get(m.id, {}).get("killed_by", [])} for m in mutants]
