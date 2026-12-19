@@ -142,6 +142,10 @@ def verify(result: ExecutionResult, evidence: list[Evidence], read: Any, test_so
     verdict = "VERIFIED"
     key_candidates = [result.test_id, result.test_id.split("::", 1)[-1], result.test_id.split("::")[-1]]
     reported = next((entries[k] for k in key_candidates if k in entries), None)
+    if reported is None and result.test_id.startswith("test:"):
+        # pytest names tests relative to the folder it ran from (a project in a subfolder: `tests/x.py::t` for `backend/tests/x.py::t`)
+        rid = result.test_id[len("test:"):]
+        reported = next((v for k, v in entries.items() if k.startswith("test:") and rid.endswith("/" + k[len("test:"):])), None)
     if reported is None:
         verdict = "UNVERIFIED"
         checks.append("no report entry backs this result")

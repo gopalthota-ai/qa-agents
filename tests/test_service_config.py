@@ -114,17 +114,22 @@ def test_async_sqlalchemy_projects_get_an_unpooled_harness():
     assert harness_conftest(PytestConventions(requirements=["fastapi", "sqlalchemy>=2"])) is None
 
 
-def test_classifier_does_not_call_generated_test_setup_mistakes_product_defects():
-    from execution.classifier import classify
+def test_classifier_decides_test_setup_mistakes_on_evidence_not_on_status_codes():
+    from execution.classifier import Evidence, classify
     from qa_core.schemas import ExecutionResult, StepStatus
-    def c(msg, generated=True):
-        return classify(ExecutionResult(job_id="j", test_id="t", status=StepStatus.FAIL, message=msg), generated=generated, policy_test=False).failure_class.value
-    assert c("assert 401 == 422") == "TEST_DEFECT"
-    assert c('AssertionError: unexpected status 422: {"detail":[{"type":"missing","loc":["query","q"],"msg":"Field required"}]}') == "TEST_DEFECT"
-    assert c('AssertionError: {"detail":"Project limit reached (1 on free plan). Upgrade to create more."}') == "DATA_ISSUE"
-    assert c("RuntimeError: Event loop is closed", generated=False) == "TEST_DEFECT"
-    assert c("assert 403 == 401") == "UNKNOWN"          # an unexpected 403 for an anonymous request stays for review (it can be a real bypass)
-    assert c("assert 401 == 422", generated=False) != "TEST_DEFECT"
+    def c(msg, ev=None, generated=True):
+        return classify(ExecutionResult(job_id="j", test_id="t", status=StepStatus.FAIL, message=msg), generated=generated, policy_test=False, evidence=ev)
+    anon = Evidence(test_source="def test_x(client):\n    assert client.get('/x').status_code == 422\n")
+    with_id = Evidence(test_source="def test_x(client, qa_test_user):\n    assert client.get('/x', headers=qa_test_user).status_code == 200\n", identity_valid=True)
+    r = c("assert 401 == 422", anon)
+    assert r.failure_class.value == "TEST_DEFECT" and r.confirmed and r.evidence
+    assert c("assert 401 == 200", with_id).failure_class.value == "SUSPECTED_PRODUCT_DEFECT"      # a valid identity rejected is not a test mistake
+    assert c("assert 401 == 422").failure_class.value == "INCONCLUSIVE"                             # no source: no guess
+    fresh = Evidence(test_source="def test_x(client, qa_test_user):\n    r = client.post('/cancel', headers=qa_test_user)\n    assert r.status_code == 200\n", fresh_data=True)
+    d = c('AssertionError: {"detail":"No active subscription to cancel"}', fresh)
+    assert d.failure_class.value == "DATA_ISSUE" and d.confirmed
+    assert c("RuntimeError: Event loop is closed", generated=False).failure_class.value == "TEST_DEFECT"
+    assert c("assert 403 == 401").failure_class.value == "UNKNOWN"          # an unexpected 403 for an anonymous request stays for review
 
 
 def test_killed_fuzz_run_still_reports_each_operation():

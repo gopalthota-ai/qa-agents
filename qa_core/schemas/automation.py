@@ -20,6 +20,10 @@ class FailureClass(StrEnum):
     INFRASTRUCTURE_FAILURE = "INFRASTRUCTURE_FAILURE"
     FLAKY = "FLAKY"
     UNKNOWN = "UNKNOWN"
+    SUSPECTED_PRODUCT_DEFECT = "SUSPECTED_PRODUCT_DEFECT"   # evidence points at the product, but the cause is not established: triage
+    CONTRACT_MISMATCH = "CONTRACT_MISMATCH"                 # the API answers differently from its own description (undocumented status, schema drift)
+    SPECIFICATION_GAP = "SPECIFICATION_GAP"                 # the requirement does not say what should happen, so pass/fail cannot be decided
+    INCONCLUSIVE = "INCONCLUSIVE"                           # the evidence needed to decide is missing; never treated as pass or as a test mistake
 
 
 class FailureClassification(QAModel):
@@ -30,6 +34,8 @@ class FailureClassification(QAModel):
     signals: list[str] = Field(default_factory=list)   # which deterministic rules fired
     source: str = "rules"                               # rules | model | human
     message: str = ""
+    evidence: list[str] = Field(default_factory=list)  # the facts that were checked to reach this class, in plain words
+    confirmed: bool = False                             # the cause is established by evidence (repairs run only on confirmed test mistakes)
 
 
 class TestEditKind(StrEnum):
@@ -130,6 +136,49 @@ class BundleRecord(QAModel):
     skipped_reason: str | None = None
 
 
+class ScenarioCoverage(QAModel):
+    """One designed scenario (test case) of a requirement, and how far it got: designed → automated → executed → verified → outcome."""
+    case_id: str
+    title: str = ""
+    automated: bool = False
+    executed: bool = False
+    verified: bool = False
+    outcome: str = "NOT_RUN"      # PASSED | FAILED | BLOCKED | NOT_RUN | NOT_AUTOMATED | UNVERIFIED
+    test_ids: list[str] = Field(default_factory=list)
+    cause: str = ""               # failure cause in plain words when FAILED or BLOCKED
+
+
+class RequirementCoverage(QAModel):
+    """Executed coverage of one requirement: PASSED only when every designed scenario ran, was verified and passed."""
+    requirement_id: str
+    text: str = ""
+    status: str = "NOT_RUN"       # PASSED | FAILED | BLOCKED | PARTIAL | NOT_RUN | NOT_DESIGNED | UNTESTABLE
+    reason: str = ""
+    designed: int = 0
+    automated: int = 0
+    executed: int = 0
+    verified: int = 0
+    passed: int = 0
+    scenarios: list[ScenarioCoverage] = Field(default_factory=list)
+
+
+class CoverageAudit(QAModel):
+    """Independent review of what a run actually verified against what was planned, and what remains open."""
+    requirements: int = 0
+    requirements_designed: int = 0
+    requirements_exercised: int = 0      # every designed scenario executed
+    requirements_verified: int = 0       # PASSED: every scenario executed, verified and passing
+    requirements_failed: int = 0
+    critical_kinds: int = 0              # P1 kinds of testing in the PRD strategy
+    critical_kinds_verified: int = 0
+    generated_tests: int = 0
+    executed_tests: int = 0
+    verified_passing: int = 0
+    gaps: list[str] = Field(default_factory=list)          # outstanding critical gaps, most important first
+    not_in_this_run: list[str] = Field(default_factory=list)  # planned testing this kind of run does not execute
+    recommendation: str = ""
+
+
 class ExecutionReport(QAModel):
     id: str = Field(default_factory=lambda: new_id("exec"))
     product_id: str
@@ -149,3 +198,5 @@ class ExecutionReport(QAModel):
     release: ReleaseAssessment | None = None
     metrics: dict[str, Any] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
+    requirement_coverage: list[RequirementCoverage] = Field(default_factory=list)
+    coverage_audit: CoverageAudit | None = None

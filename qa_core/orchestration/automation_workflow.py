@@ -12,7 +12,7 @@ from typing import Any
 
 from agents import roles
 from agents.base import AgentContext, digest
-from execution.classifier import classify, classify_with_model
+from execution.classifier import IDENTITY_USED, Evidence, classify, classify_with_model
 from execution.defects import draft_defects, render_defect
 from execution.edits import EditStore
 from execution.repair import check_repair
@@ -21,7 +21,8 @@ from intelligence.graph.model import EdgeType, NodeType, Snapshot
 from intelligence.impact import impact
 from intelligence.service import IntelligenceService
 from plugins._sdk import Bundle, docker_available, get_plugin
-from plugins._sdk.sut import auth_env, build_service, detect_service, from_config
+from plugins._sdk.sut import auth_env, build_service, detect_service, from_config, identity_env
+from qa_core.coverage import coverage_audit, release_effect, requirement_coverage
 from qa_core.kernel import build_kernel
 from qa_core.policy_engine import decide, evaluate, load_policies
 from qa_core.profiles import get_profile
@@ -242,7 +243,7 @@ def build_plan(svc: IntelligenceService, pkg: QualityPackage, snap: Snapshot, re
     return {"product_id": pkg.product_id, "repo_root": str(repo_root), "endpoints": endpoints, "cases": cases, "ts_symbols": ts_symbols, "ui_routes": ui_routes,
             "cohorts": cohorts, "selection": {"pytest": sel_py, "vitest": sel_ts}, "audit": audit, "head_sha": pkg.changeset.head_sha,
             "changed_symbols": [s.node_id for s in pkg.changeset.symbols], "known_paths": [e["path"] for e in endpoints],
-            "service_config": cfg.get("service"), "slos": slos, "dependencies": dependencies, "security_config": cfg.get("security") or {},
+            "service_config": cfg.get("service"), "identities": list(cfg.get("identities") or []), "seed": list(cfg.get("seed") or []), "slos": slos, "dependencies": dependencies, "security_config": cfg.get("security") or {},
             "dependency_changes": [d.name for d in pkg.changeset.dependency_changes], "changed_migrations": list(pkg.changeset.migrations),
             "migrations_config": cfg.get("migrations") or {},
             "tenancy_matrix": _is(pkg, "tenant_isolation", ("MANDATORY",)) or _is(pkg, "authorization", ("MANDATORY",)),
@@ -457,11 +458,18 @@ def run_automation(svc: IntelligenceService, pkg: QualityPackage, opts: Automati
     report.gates = evaluate(ps, matrix=pkg.applicability, results=all_results, store=kernel.ctx.evidence, trusted_keys=trusted, candidate_build=plan["head_sha"],
                             capability_of_job=cap_of_job, capability_of_result=cap_of_result)
     report.release = decide(ps, report.gates, pkg.run_id, plan["head_sha"])
-    unknown = [c for c in report.classifications if c.failure_class == FailureClass.UNKNOWN]
+    unknown = [c for c in report.classifications if c.failure_class in (FailureClass.UNKNOWN, FailureClass.INCONCLUSIVE, FailureClass.SUSPECTED_PRODUCT_DEFECT)]
     if unknown and report.release.decision == "RELEASE":
-        # an unexplained failure is never silently a pass: it holds the release until a human classifies it
+        # an unexplained or suspected failure is never silently a pass: it holds the release until a person triages it
         report.release.decision = "HOLD"
-        report.release.required_actions.append(f"review {len(unknown)} unclassified failure(s): " + ", ".join(c.test_id.split("::")[-1] for c in unknown[:5]))
+        report.release.required_actions.append(f"triage {len(unknown)} failure(s) without an established cause: " + ", ".join(c.test_id.split("::")[-1] for c in unknown[:5]))
+    # requirement coverage: executed, verified outcomes per requirement, not planned coverage
+    report.requirement_coverage = requirement_coverage(pkg, all_results, report.classifications, test_meta)
+    effect, actions = release_effect(report.requirement_coverage)
+    if effect == "BLOCKED" or (effect == "HOLD" and report.release.decision == "RELEASE"):
+        report.release.decision = effect
+    report.release.required_actions += actions
+    report.coverage_audit = coverage_audit(pkg, report.requirement_coverage, all_results, test_meta, report.release.decision)
     executed = [r for r in all_results if r.status in (StepStatus.PASS, StepStatus.FAIL)]
     gen_results = [r for r in all_results if _test_id_candidates(test_meta, r.test_id) is not None]
     report.metrics = {"generated_files": generated_files, "validated_files": validated_files, "compile_rate": round(validated_files / generated_files, 3) if generated_files else None,
@@ -524,7 +532,7 @@ def _execute(kernel, plugin, bundle: Bundle, env, pkg: QualityPackage, repo_root
         # in-process tests see the same test-environment settings as the running service, and the configured test identity
         sc = from_config(plan["service_config"])
         svc_env = {k: str(v) for k, v in (plan["service_config"].get("env") or {}).items()}
-        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **(extra.get("extra_env") or {})}
+        kwargs["extra_env"] = {**svc_env, **auth_env(sc), **identity_env(plan.get("identities") or [], sc), **(extra.get("extra_env") or {})}
         kwargs["dependencies"] = plan.get("dependencies") or []
     job = plugin.build_job(bundle, env, workspace_id="default", product_id=pkg.product_id, **kwargs)
     if job.safety_class != SafetyClass.BENIGN and opts is not None and opts.approve_disruptive_by and approvals is not None:
@@ -563,18 +571,31 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
         except ValueError:
             exit_code = None
     final: list[ExecutionResult] = []
+    # evidence shared by every result of this job (see execution/classifier.Evidence)
+    fresh_data = any(d.get("kind") == "db" for d in (plan.get("dependencies") or [])) and not plan.get("seed")
+    tests_started = any(r.test_id.startswith("test:") or "::" in r.test_id for r in results)
+    identity_valid = None
+    for r in results:
+        if r.status == StepStatus.PASS:
+            fn = _function_source(bundle, r.test_id)
+            if fn and IDENTITY_USED.search(fn):
+                identity_valid = True
+                break
     for r in results:
         meta = _test_id_candidates(bundle.tests, r.test_id)
         generated = meta is not None
         src_path = _file_for_test(bundle, r.test_id) if generated else None
         source = bundle.files.get(src_path) if src_path else None
-        c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "")
-        if c.failure_class == FailureClass.UNKNOWN and r.status != StepStatus.PASS:
+        ev = Evidence(test_source=_function_source(bundle, r.test_id) if generated else None, identity_valid=identity_valid,
+                      fresh_data=fresh_data if plugin.meta.id == "pytest" else None, tests_started=tests_started)
+        c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "",
+                     evidence=ev)
+        if c.failure_class in (FailureClass.UNKNOWN, FailureClass.INCONCLUSIVE) and r.status != StepStatus.PASS:
             c = classify_with_model(ctx, c, r, source)
         if r.status != StepStatus.PASS:
             report.classifications.append(c)
-        # bounded repair for test defects in generated files
-        if c.failure_class == FailureClass.TEST_DEFECT and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
+        # bounded repair only for test mistakes the evidence confirms: a suspected or inconclusive failure is never "repaired" away
+        if c.failure_class == FailureClass.TEST_DEFECT and c.confirmed and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
             r, repaired = _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, r, src_path, source, ctx, digest_text, opts, report, cap_of_job, log)
             if repaired:
                 evs = kernel.ctx.evidence.for_job(r.job_id)
@@ -584,6 +605,27 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
         report.verifier.append(v)
         final.append(r)
     return final
+
+
+def _function_source(bundle: Bundle, test_id: str) -> str | None:
+    """Source of one test function (or method) from the bundle, by its pytest node id; None when it is not a generated test."""
+    path = _file_for_test(bundle, test_id)
+    src = bundle.files.get(path) if path else None
+    if not src:
+        return None
+    name = test_id.split("::")[-1].split("[")[0]
+    lines = src.splitlines()
+    for i, ln in enumerate(lines):
+        m = re.match(r"(\s*)(?:async\s+)?def " + re.escape(name) + r"\b", ln)
+        if m:
+            indent = len(m.group(1))
+            body = [ln]
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent and not nxt.lstrip().startswith((")", "]", "}")):
+                    break
+                body.append(nxt)
+            return "\n".join(body)
+    return None
 
 
 def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_path, source, ctx, digest_text, opts, report, cap_of_job, log):

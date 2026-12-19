@@ -154,8 +154,9 @@ export function PackageView({ pid, run }: { pid: string; run: string }) {
 }
 
 
+// planned coverage only: whether relevant scenarios were designed. What was executed and verified is on the test run's page.
 const COVER_TEXT: Record<string, string> = {
-  COVERED: "covered", PARTIAL: "weakly covered", NOT_COVERED: "not covered", UNTESTABLE: "not testable yet",
+  COVERED: "scenarios designed", PARTIAL: "weakly designed", NOT_COVERED: "no scenario designed", UNTESTABLE: "not testable yet",
 };
 
 function RequirementSections({ p }: { p: any }) {
@@ -172,7 +173,7 @@ function RequirementSections({ p }: { p: any }) {
     <>
       <Card title="Requirements at a glance">
         <p className="lead">
-          {reqs.length} requirements · {counts.COVERED || 0} covered by relevant tests
+          {reqs.length} requirements · {counts.COVERED || 0} with relevant scenarios designed (planned, not yet run)
           {counts.PARTIAL ? ` · ${counts.PARTIAL} weakly covered` : ""}{counts.NOT_COVERED ? ` · ${counts.NOT_COVERED} not covered` : ""}
           {counts.UNTESTABLE ? ` · ${counts.UNTESTABLE} not testable as written` : ""} · {questions.length} questions for the author · audit <Badge v={p.audit?.verdict} />
         </p>
@@ -196,8 +197,9 @@ function RequirementSections({ p }: { p: any }) {
       </Card>
 
       <Card title="Traceability (semantic audit)">
-        <p className="muted">Every link from a requirement to a test case, an existing test or code is checked for relevance. Only relevant test cases count as
-          coverage; unrelated links are removed and listed so you can see what was rejected.</p>
+        <p className="muted">Every link from a requirement to a test case, an existing test or code is checked for relevance. This is planned coverage:
+          a requirement is verified only after its tests run (use Generate and run tests, then see "Requirements: what was actually verified" on the run).
+          Unrelated links are removed and listed so you can see what was rejected.</p>
         <Table
           cols={["Requirement", "Coverage", "Test cases", "Existing tests", "Code", "Rejected links"]}
           rows={reqs.map((r) => {

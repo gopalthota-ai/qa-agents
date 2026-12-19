@@ -210,9 +210,11 @@ class DockerRunner:
 
     def stop_services(self, job: ExecutionJob, workdir: Path | None = None) -> None:
         for svc in job.services:
-            if svc.oneshot:
-                continue
             name = self._service_name(job, svc)
+            if svc.oneshot:
+                # its output was saved when it finished; the stopped container is removed so runs don't leave them behind
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+                continue
             if workdir is not None:
                 logs = subprocess.run(["docker", "logs", "--tail", "2000", name], capture_output=True, check=False)
                 data = logs.stdout + logs.stderr

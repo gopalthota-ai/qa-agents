@@ -1,13 +1,18 @@
 {
   "aggregate": {
-    "cases": 42,
+    "cases": 56,
     "classifier_accuracy": 1.0,
     "misclassified": [],
     "confusion": [
       {
+        "expected": "CONTRACT_MISMATCH",
+        "got": "CONTRACT_MISMATCH",
+        "n": 1
+      },
+      {
         "expected": "DATA_ISSUE",
         "got": "DATA_ISSUE",
-        "n": 6
+        "n": 7
       },
       {
         "expected": "ENVIRONMENT_FAILURE",
@@ -15,24 +20,34 @@
         "n": 7
       },
       {
+        "expected": "INCONCLUSIVE",
+        "got": "INCONCLUSIVE",
+        "n": 3
+      },
+      {
         "expected": "INFRASTRUCTURE_FAILURE",
         "got": "INFRASTRUCTURE_FAILURE",
-        "n": 4
+        "n": 5
       },
       {
         "expected": "PRODUCT_DEFECT",
         "got": "PRODUCT_DEFECT",
-        "n": 11
+        "n": 12
+      },
+      {
+        "expected": "SUSPECTED_PRODUCT_DEFECT",
+        "got": "SUSPECTED_PRODUCT_DEFECT",
+        "n": 4
       },
       {
         "expected": "TEST_DEFECT",
         "got": "TEST_DEFECT",
-        "n": 12
+        "n": 14
       },
       {
         "expected": "UNKNOWN",
         "got": "UNKNOWN",
-        "n": 2
+        "n": 3
       }
     ],
     "thresholds": {

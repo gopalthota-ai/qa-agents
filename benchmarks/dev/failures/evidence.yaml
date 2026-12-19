@@ -1,0 +1,104 @@
+# Failures whose cause can only be decided on evidence, not on the status code or message alone (classifier v2).
+# Evidence fields: test_source (the failing test function), identity_valid, fresh_data, tests_started.
+# Cases f101-f106 are the reviewer's examples of real defects that a status-code rule would have hidden.
+cases:
+- id: f101-auth-regression-valid-identity-rejected
+  expected: SUSPECTED_PRODUCT_DEFECT
+  generated: true
+  identity_valid: true
+  test_source: |
+    def test_get_api_invoices_api(client, qa_test_user):
+        r = client.get("/api/invoices", headers=qa_test_user)
+        assert r.status_code in (200, 201, 204), f"unexpected status {r.status_code}: {r.text[:200]}"
+  message: 'AssertionError: unexpected status 401: {"detail":"Not authenticated"}'
+- id: f102-auth-identity-never-proven
+  expected: INCONCLUSIVE
+  generated: true
+  identity_valid: null
+  test_source: |
+    def test_get_api_invoices_api(client, qa_test_user):
+        r = client.get("/api/invoices", headers=qa_test_user)
+        assert r.status_code in (200, 201, 204)
+  message: 'AssertionError: unexpected status 401: {"detail":"Not authenticated"}'
+- id: f103-no-credentials-sent
+  expected: TEST_DEFECT
+  generated: true
+  test_source: |
+    def test_get_suggestions_missing_query(self):
+        client = TestClient(app)
+        response = client.get("/api/suggest")
+        assert response.status_code == 422
+  message: "assert 401 == 422"
+- id: f104-billing-limit-with-credits-arranged
+  expected: SUSPECTED_PRODUCT_DEFECT
+  generated: true
+  fresh_data: true
+  test_source: |
+    def test_post_api_emails_send(client, qa_test_user):
+        created = client.post("/api/credits", json={"amount": 10000}, headers=qa_test_user)
+        assert created.status_code in (200, 201), created.text
+        r = client.post("/api/emails/send", json={"to": "a@example.com"}, headers=qa_test_user)
+        assert r.status_code in (200, 201, 204), f"unexpected status {r.status_code}: {r.text[:200]}"
+  message: 'AssertionError: unexpected status 403: {"error":"Sending limit reached"}'
+- id: f105-prerequisite-absent-in-fresh-database
+  expected: DATA_ISSUE
+  generated: true
+  fresh_data: true
+  test_source: |
+    def test_post_api_billing_cancel_subscription_api(client, qa_test_user):
+        r = client.post("/api/billing/cancel-subscription", headers=qa_test_user)
+        assert r.status_code in (200, 201, 204), f"unexpected status {r.status_code}: {r.text[:200]}"
+  message: 'AssertionError: unexpected status 400: {"detail":"No active subscription to cancel"}'
+- id: f106-killed-while-fuzzing-one-operation
+  expected: SUSPECTED_PRODUCT_DEFECT
+  exit_code: 137
+  tests_started: true
+  message: "the fuzzing run was killed while testing this operation (memory or another hard limit): an input may make the service or its response grow without bound"
+- id: f107-killed-before-any-test
+  expected: INFRASTRUCTURE_FAILURE
+  exit_code: 137
+  tests_started: false
+  status: ERROR
+  message: "job FAILED: exit 137"
+- id: f108-killed-after-tests-started
+  expected: INCONCLUSIVE
+  exit_code: 137
+  tests_started: true
+  message: "assert r.status_code == 200"
+- id: f109-required-field-sent-but-reported-missing
+  expected: SUSPECTED_PRODUCT_DEFECT
+  generated: true
+  test_source: |
+    def test_get_api_search(client, qa_test_user):
+        r = client.get("/api/search?q=invoice", headers=qa_test_user)
+        assert r.status_code in (200, 201, 204), f"unexpected status {r.status_code}: {r.text[:200]}"
+  message: 'AssertionError: unexpected status 422: {"detail":[{"type":"missing","loc":["query","q"],"msg":"Field required","input":null}]}'
+- id: f110-required-field-never-sent
+  expected: TEST_DEFECT
+  generated: true
+  test_source: |
+    def test_get_api_search(client, qa_test_user):
+        r = client.get("/api/search", headers=qa_test_user)
+        assert r.status_code in (200, 201, 204), f"unexpected status {r.status_code}: {r.text[:200]}"
+  message: 'AssertionError: unexpected status 422: {"detail":[{"type":"missing","loc":["query","q"],"msg":"Field required","input":null}]}'
+- id: f111-undocumented-status-is-a-contract-mismatch
+  expected: CONTRACT_MISMATCH
+  message: |
+    1. Test Case ID: Pvd05Y - Undocumented HTTP status code Received: 400 Documented: 200, 422 [400] Bad Request: `{"detail":"Invalid plan"}`
+- id: f112-server-error-in-fuzzing-stays-a-defect
+  expected: PRODUCT_DEFECT
+  message: |
+    1. Test Case ID: GByjhc - Server error - Undocumented HTTP status code Received: 500 Documented: 200, 422 [500] Internal Server Error
+- id: f113-generated-error-without-known-cause
+  expected: INCONCLUSIVE
+  generated: true
+  status: ERROR
+  message: ""
+- id: f114-anonymous-test-gets-403-not-401
+  expected: UNKNOWN
+  generated: true
+  test_source: |
+    def test_get_admin_users_unauthenticated(self):
+        client = TestClient(app)
+        assert client.get("/api/admin/users").status_code == 401
+  message: "assert 403 == 401"
