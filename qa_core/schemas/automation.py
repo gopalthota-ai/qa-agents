@@ -36,6 +36,7 @@ class FailureClassification(QAModel):
     message: str = ""
     evidence: list[str] = Field(default_factory=list)  # the facts that were checked to reach this class, in plain words
     confirmed: bool = False                             # the cause is established by evidence (repairs run only on confirmed test mistakes)
+    test_source: str | None = None                      # the failed test's source as the classifier saw it (its function, else the file's start)
 
 
 class TestEditKind(StrEnum):

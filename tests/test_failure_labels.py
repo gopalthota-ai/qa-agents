@@ -83,3 +83,94 @@ def test_api_labels(tmp_path, monkeypatch):
     assert c.get("/api/v1/products/shop/executions/exec_nope/labels", headers=h(admin)).status_code == 404
     line = json.loads((m.workspace_dir(m.ROOT, "acme") / "training" / "failure-labels.jsonl").read_text().splitlines()[-1])
     assert line["execution_id"] == ex and line["by"] == "dana"
+
+
+FILE = '''import pytest
+
+
+def test_ok(client):
+    assert client.get("/a").status_code == 200
+
+
+def test_bad(client):
+    r = client.post("/orders", json={})
+    assert r.status_code == 201
+
+
+class TestX:
+    def test_m(self):
+        assert 1
+'''
+
+
+def test_source_helpers():
+    from qa_core.training import failing_test_source, function_source, test_file_of
+
+    assert test_file_of("test:tests/t.py::test_bad @service") == "tests/t.py" and test_file_of("contract:schemathesis::GET /x") is None
+    bad = function_source(FILE, "test:tests/t.py::test_bad")
+    assert bad.startswith("def test_bad") and "201" in bad and "test_ok" not in bad
+    assert function_source(FILE, "test:tests/t.py::TestX::test_m").strip().startswith("def test_m")
+    assert function_source(FILE, "test:tests/t.py::test_bad[case1] @service").startswith("def test_bad")
+    assert failing_test_source(FILE, "test:tests/t.py::missing") == FILE          # function not found: the file's start
+    assert failing_test_source(None, "test:tests/t.py::test_bad") is None
+
+
+def test_run_records_failure_source(tmp_path):
+    from plugins._sdk.protocol import Bundle
+    from qa_core.orchestration.automation_workflow import _failure_source
+
+    b = Bundle(files={"tests/qa_generated/test_generated.py": FILE})
+    assert _failure_source(b, None, "test:tests/qa_generated/test_generated.py::test_bad", True).startswith("def test_bad")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_repo.py").write_text(FILE)
+    assert "201" in _failure_source(b, tmp_path, "test:tests/test_repo.py::test_bad", False)
+    (tmp_path.parent / "secret.py").write_text("def test_bad(): pass\n")
+    assert _failure_source(b, tmp_path, "test:../secret.py::test_bad", False) is None   # never outside the repository
+    assert _failure_source(b, tmp_path, "contract:schemathesis::GET /x", False) is None
+
+
+def test_label_keeps_source_from_the_run(tmp_path):
+    from qa_core.training import from_labels, to_chat
+
+    ex = _run(tmp_path)
+    p = tmp_path / "products" / "shop" / "executions" / f"{ex}.json"
+    rep = ExecutionReport.model_validate_json(p.read_text())
+    rep.classifications[0].test_source = "def test_bad(client):\n    assert client.get('/x').status_code == 200\n"
+    p.write_text(rep.model_dump_json())
+    rec = label_failure(tmp_path, "shop", ex, "test:t.py::bad", "TEST_DEFECT", "expects 200 for an invalid order", "dana")
+    assert rec["source_origin"] == "run" and rec["test_source"].startswith("def test_bad")
+    prompt = "\n".join(m["content"] for m in to_chat(from_labels(tmp_path)[0])["messages"] if m["role"] == "user")
+    assert "TEST SOURCE" in prompt and "def test_bad" in prompt
+
+
+def test_label_reads_older_runs_from_git(tmp_path):
+    import subprocess
+
+    import yaml
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_a.py").write_text(FILE)
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@qa", "-c", "user.name=t", *a], check=True, capture_output=True, text=True)
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "a")
+    sha = git("rev-parse", "HEAD").stdout.strip()
+    (repo / "tests" / "test_a.py").write_text("def test_bad():\n    assert 'changed later'\n")       # the run used the earlier commit
+    git("commit", "-qam", "b")
+
+    ws = tmp_path / "ws"
+    (ws / "kernel" / "evidence" / "manifests").mkdir(parents=True)
+    (ws / "kernel" / "evidence" / "manifests" / "j.json").write_text(json.dumps({"repository_commits": {"repo": sha}}))
+    (ws / "products.yaml").write_text(yaml.safe_dump({"shop": {"repo_root": str(repo)}}))
+    rep = ExecutionReport(product_id="shop", package_run_id=None, environment_id="test-01", profile="quick", mode="full", results=[
+        ExecutionResult(job_id="j", test_id="test:tests/test_a.py::test_bad", status=StepStatus.FAIL, message="assert 422 == 201"),
+        ExecutionResult(job_id="j", test_id="test:tests/qa_generated/test_g.py::test_x", status=StepStatus.FAIL, message="boom")],
+        bundles=[{"plugin_id": "pytest", "mode": "full", "files": ["tests/qa_generated/test_g.py"], "validation_ok": True}])
+    (ws / "products" / "shop" / "executions").mkdir(parents=True)
+    (ws / "products" / "shop" / "executions" / f"{rep.id}.json").write_text(rep.model_dump_json())
+
+    rec = label_failure(ws, "shop", rep.id, "test:tests/test_a.py::test_bad", "TEST_DEFECT", "empty body is invalid", "dana")
+    assert rec["source_origin"] == f"git {sha[:12]}" and "201" in rec["test_source"] and "changed later" not in rec["test_source"]
+    rec = label_failure(ws, "shop", rep.id, "test:tests/qa_generated/test_g.py::test_x", "UNKNOWN", "can't tell", "dana")
+    assert rec["test_source"] is None and "generated" in rec["source_origin"]

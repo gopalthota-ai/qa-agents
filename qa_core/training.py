@@ -73,10 +73,47 @@ CLASSIFIER_SYSTEM = ("Role: Failure classifier. Given a failing test's message a
                      "the product violated it. SPECIFICATION_GAP when the requirement does not say what should happen. Prefer UNKNOWN to a guess.")
 
 
+SOURCE_LIMIT = 4000   # the classifier prompt keeps at most this much test source
+
+
+def test_file_of(test_id: str) -> str | None:
+    """The file a test id points at (`test:<path>::<name>`, with or without a level suffix); None for ids that are not files."""
+    if not test_id.startswith("test:"):
+        return None
+    path = test_id[len("test:"):].split(" @", 1)[0].split("::", 1)[0].strip()
+    return path or None
+
+
+def function_source(file_text: str, test_id: str) -> str | None:
+    """Source of one Python test function (or method) in a file, by the last part of its test id; None when it isn't found."""
+    name = test_id.split(" @", 1)[0].split("::")[-1].split("[")[0].strip()
+    if not name:
+        return None
+    lines = file_text.splitlines()
+    for i, ln in enumerate(lines):
+        m = re.match(r"(\s*)(?:async\s+)?def " + re.escape(name) + r"\b", ln)
+        if m:
+            indent = len(m.group(1))
+            body = [ln]
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent and not nxt.lstrip().startswith((")", "]", "}")):
+                    break
+                body.append(nxt)
+            return "\n".join(body)
+    return None
+
+
+def failing_test_source(file_text: str | None, test_id: str) -> str | None:
+    """What the classifier sees of a failed test: its function when it can be found, else the start of its file."""
+    if not file_text:
+        return None
+    return (function_source(file_text, test_id) or file_text)[:SOURCE_LIMIT]
+
+
 def classifier_parts(test_id: str, status: str, message: str, test_source: str | None) -> list[tuple[str, bool]]:
     parts = [(f"TEST: {test_id}\nSTATUS: {status}\nMESSAGE:\n{message[:3000]}", True)]
     if test_source:
-        parts.append((f"TEST SOURCE:\n{test_source[:4000]}", True))
+        parts.append((f"TEST SOURCE:\n{test_source[:SOURCE_LIMIT]}", True))
     return parts
 
 
@@ -104,11 +141,11 @@ def labels_file(workspace: Path) -> Path:
 
 
 def record_label(workspace: Path, *, test_id: str, status: str, message: str, label: str, reason: str, by: str,
-                 test_source: str | None = None, execution_id: str | None = None) -> dict[str, Any]:
+                 test_source: str | None = None, execution_id: str | None = None, source_origin: str | None = None) -> dict[str, Any]:
     if model_class(label) is None:
         raise LabelError(f"label must be one of {', '.join(MODEL_CLASSES)} (or SUSPECTED_PRODUCT_DEFECT / INCONCLUSIVE)")
     rec = {"id": f"human:{execution_id or '-'}:{test_id}", "test_id": test_id, "status": status, "message": message, "label": label,
-           "reason": reason, "by": by, "test_source": test_source, "execution_id": execution_id, "at": datetime.now(UTC).isoformat()}
+           "reason": reason, "by": by, "test_source": test_source, "source_origin": source_origin, "execution_id": execution_id, "at": datetime.now(UTC).isoformat()}
     f = labels_file(workspace)
     f.parent.mkdir(parents=True, exist_ok=True)
     with f.open("a") as fh:
@@ -162,8 +199,33 @@ def run_failures(workspace: Path, product: str, execution: str) -> list[dict[str
     return out
 
 
+def _source_from_git(workspace: Path, product: str, rep: Any, res: Any) -> tuple[str | None, str]:
+    """For runs recorded before test source was kept: an existing repository test, read at the commit the run used.
+    Generated tests were never stored, so they have none."""
+    rel = test_file_of(res.test_id)
+    if not rel:
+        return None, "not a test file"
+    if any(rel == f or rel.endswith("/" + f) or f.endswith("/" + rel) for b in rep.bundles for f in b.files):
+        return None, "generated test, not kept by this run"
+    man = workspace / "kernel" / "evidence" / "manifests" / f"{res.job_id}.json"
+    prods_file = workspace / "products.yaml"
+    try:
+        commit = next(iter((json.loads(man.read_text()).get("repository_commits") or {}).values()), None)
+        root = ((yaml.safe_load(prods_file.read_text()) or {}).get(product) or {}).get("repo_root")
+    except (OSError, ValueError, yaml.YAMLError):
+        return None, "run manifest or product not found"
+    if not commit or not root or not re.fullmatch(r"[0-9a-f]{7,64}", commit) or rel.startswith(("-", "/")) or ".." in rel.split("/"):
+        return None, "run commit or repository unknown"
+    import subprocess
+
+    r = subprocess.run(["git", "-C", root, "show", f"{commit}:{rel}"], capture_output=True, text=True, timeout=30, check=False)
+    if r.returncode != 0:
+        return None, f"{rel} not found at {commit[:12]}"
+    return failing_test_source(r.stdout, res.test_id), f"git {commit[:12]}"
+
+
 def label_failure(workspace: Path, product: str, execution: str, test_id: str, label: str, reason: str, by: str) -> dict[str, Any]:
-    """Record what really caused one failed test of a stored run."""
+    """Record what really caused one failed test of a stored run, with the test's source as the classifier saw it."""
     _, rep = find_report(workspace, product, execution)
     res = next((r for r in rep.results if r.test_id == test_id), None)
     if res is None:
@@ -173,8 +235,14 @@ def label_failure(workspace: Path, product: str, execution: str, test_id: str, l
         raise LabelError(f"{test_id} did not fail in {execution} (status {status})")
     if not reason.strip():
         raise LabelError("a reason is required: the fact that decides the cause")
-    return record_label(workspace, test_id=test_id, status=status, message=res.message or "", label=label.strip().upper(),
-                        reason=reason.strip(), by=by.strip(), execution_id=execution)
+    c = next((c for c in rep.classifications if c.test_id == test_id), None)
+    if c is not None and c.test_source:
+        src, origin = c.test_source, "run"
+    else:
+        src, origin = _source_from_git(workspace, product, rep, res)
+    rec = record_label(workspace, test_id=test_id, status=status, message=res.message or "", label=label.strip().upper(),
+                       reason=reason.strip(), by=by.strip(), execution_id=execution, test_source=src, source_origin=origin)
+    return rec
 
 
 def from_labels(workspace: Path) -> list[FailureExample]:
@@ -221,7 +289,7 @@ def from_runs(workspace: Path) -> list[FailureExample]:
                 continue
             status, message = msgs[c.test_id]
             out.append(FailureExample(id=f"run:{rep.id}:{c.test_id}", test_id=c.test_id, status=str(status), message=message, label=lab,
-                                      reason="; ".join(c.evidence)[:300], origin="run"))
+                                      reason="; ".join(c.evidence)[:300], test_source=c.test_source, origin="run"))
     return out
 
 
