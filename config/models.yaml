@@ -12,13 +12,21 @@ providers:
     base_url: http://localhost:11434
     concurrency: 1
   shared:
-    # Your hosted Qwen endpoint (vLLM/Ollama behind an OpenAI-compatible API). Set QA_SHARED_BASE_URL at deploy.
-    type: openai_compat
-    base_url: http://shared-llm.internal:8000/v1
+    # Qwen models you host for the hosted platform: Ollama behind `qa models share` (API keys), reached over a private
+    # network. Set QA_SHARED_BASE_URL (e.g. http://<tailscale-ip>:11500) and QA_SHARED_API_KEY at deploy, then route
+    # roles to it with QA_MODEL_<ROLE>=shared/<model>. For a vLLM or other OpenAI-compatible server, add a provider of
+    # type openai_compat instead.
+    type: ollama
+    base_url: http://shared-llm.internal:11500
     api_key_env: QA_SHARED_API_KEY
-    concurrency: 4
-    structured_output: true
+    concurrency: 2
     local: false
+  local-mlx:
+    # a model fine-tuned on this machine (`qa models train`), served by `qa models serve-trained`
+    type: openai_compat
+    base_url: http://127.0.0.1:8081/v1
+    concurrency: 1
+    structured_output: false
 
 roles:
   # qwen3-coder:30b (MoE, ~3B active) is the default for reasoning too: on a laptop it is 5-8x faster than the dense qwen3:32b

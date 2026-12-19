@@ -52,7 +52,9 @@ class GatewayConfig(BaseModel):
         env = os.environ.get(f"QA_MODEL_{role.value.upper()}")
         if env and "/" in env:
             provider, model = env.split("/", 1)
-            return RouteConfig(provider=provider, model=model)
+            # an override moves the role to another provider or model; the role's settings (context, thinking) stay
+            base = self.roles.get(role)
+            return base.model_copy(update={"provider": provider, "model": model}) if base else RouteConfig(provider=provider, model=model)
         if workspace and workspace in self.workspace_overrides and role in self.workspace_overrides[workspace]:
             return self.workspace_overrides[workspace][role]
         if role not in self.roles:

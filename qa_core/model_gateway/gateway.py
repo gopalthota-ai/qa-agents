@@ -62,7 +62,7 @@ class ModelGateway:
             if name in self._providers:
                 continue
             if pc.type == "ollama":
-                self._providers[name] = OllamaProvider(name, pc.base_url)
+                self._providers[name] = OllamaProvider(name, pc.base_url, api_key_env=pc.api_key_env)
             elif pc.type == "openai_compat":
                 self._providers[name] = OpenAICompatProvider(name, pc.base_url, pc.api_key_env,
                                                              structured_output=pc.structured_output,
