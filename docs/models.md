@@ -49,11 +49,18 @@ An override moves a role to another provider or model; the role's other settings
 
 When a test fails and the rules can't tell why, the classifier model gives a second opinion. Its answer can never confirm a cause or create a product defect on its own. Fine-tuning teaches the model from failures whose cause is known.
 
-**1. Collect labels.** The best examples are your own verdicts on real failures:
+**1. Collect labels.** The best examples are your own verdicts on real failures.
+
+- **In the web UI:** open a run and find the Results table. Each failed test has a **Label** button: pick what really caused the failure and write the fact that decides it. The label is attributed to your token's name. Viewer tokens can't label.
+- **From the command line:** list a run's failures, with what the classifier said, then label them:
 
 ```bash
+export QA_WORKSPACE=.qa-server/workspaces/default   # for runs started from the web UI (default: .qa)
+uv run qa models failures <product> <execution-id> --unlabelled
 uv run qa models label <product> <execution-id> "<test id>" TEST_DEFECT --reason "fixture used a deleted tenant" --by "QA lead"
 ```
+
+Labels go to `<workspace>/training/failure-labels.jsonl`. A newer label for the same test in the same run replaces the older one. Labels that disagree with the classifier teach it the most. Label only one or two copies of a failure that repeats across many tests: near-copies add little, and they can land in both the training and the test split.
 
 **2. Build the training data.** This writes train, valid and test splits in chat format. Each example is the exact prompt the classifier sends at run time, plus the right answer. A case's split is fixed by a hash of its id, so the test split is never trained on.
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -94,6 +95,10 @@ def to_chat(ex: FailureExample) -> dict[str, Any]:
 
 
 # -- sources ------------------------------------------------------------------------------------------------------
+class LabelError(ValueError):
+    """A label that can't be recorded: unknown run or test, a test that didn't fail, or a label outside MODEL_CLASSES."""
+
+
 def labels_file(workspace: Path) -> Path:
     return workspace / "training" / "failure-labels.jsonl"
 
@@ -101,7 +106,7 @@ def labels_file(workspace: Path) -> Path:
 def record_label(workspace: Path, *, test_id: str, status: str, message: str, label: str, reason: str, by: str,
                  test_source: str | None = None, execution_id: str | None = None) -> dict[str, Any]:
     if model_class(label) is None:
-        raise ValueError(f"label must be one of {', '.join(MODEL_CLASSES)} (or SUSPECTED_PRODUCT_DEFECT / INCONCLUSIVE)")
+        raise LabelError(f"label must be one of {', '.join(MODEL_CLASSES)} (or SUSPECTED_PRODUCT_DEFECT / INCONCLUSIVE)")
     rec = {"id": f"human:{execution_id or '-'}:{test_id}", "test_id": test_id, "status": status, "message": message, "label": label,
            "reason": reason, "by": by, "test_source": test_source, "execution_id": execution_id, "at": datetime.now(UTC).isoformat()}
     f = labels_file(workspace)
@@ -109,6 +114,67 @@ def record_label(workspace: Path, *, test_id: str, status: str, message: str, la
     with f.open("a") as fh:
         fh.write(json.dumps(rec) + "\n")
     return rec
+
+
+_PRODUCT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_EXEC_ID = re.compile(r"^exec_[A-Za-z0-9]+$")
+FAILED = ("FAIL", "ERROR")
+
+
+def find_report(workspace: Path, product: str, execution: str) -> tuple[Path, Any]:
+    """The stored ExecutionReport for one run of one product."""
+    from qa_core.schemas import ExecutionReport
+
+    if not _PRODUCT_ID.match(product) or not _EXEC_ID.match(execution):
+        raise LabelError("bad product or execution id")
+    base = workspace / "products" / product
+    hit = next(iter(base.rglob(f"{execution}.json")), None) if base.is_dir() else None
+    if hit is None:
+        raise LabelError(f"execution {execution} not found for {product}")
+    return hit, ExecutionReport.model_validate_json(hit.read_text())
+
+
+def labels_for(workspace: Path, execution: str) -> dict[str, dict[str, Any]]:
+    """The latest label per test for one run."""
+    f = labels_file(workspace)
+    out: dict[str, dict[str, Any]] = {}
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        if line.strip():
+            r = json.loads(line)
+            if r.get("execution_id") == execution:
+                out[r["test_id"]] = r
+    return out
+
+
+def run_failures(workspace: Path, product: str, execution: str) -> list[dict[str, Any]]:
+    """The failed tests of a run, with what the classifier said and any label already recorded."""
+    _, rep = find_report(workspace, product, execution)
+    cls = {c.test_id: c for c in rep.classifications}
+    labels = labels_for(workspace, execution)
+    out = []
+    for r in rep.results:
+        if str(getattr(r.status, "value", r.status)) not in FAILED:
+            continue
+        c, lab = cls.get(r.test_id), labels.get(r.test_id)
+        out.append({"test_id": r.test_id, "status": str(getattr(r.status, "value", r.status)), "message": r.message or "",
+                    "classifier": c.failure_class.value if c else None, "confirmed": bool(c and c.confirmed), "source": c.source if c else None,
+                    "label": lab["label"] if lab else None, "reason": lab["reason"] if lab else None, "by": lab["by"] if lab else None})
+    return out
+
+
+def label_failure(workspace: Path, product: str, execution: str, test_id: str, label: str, reason: str, by: str) -> dict[str, Any]:
+    """Record what really caused one failed test of a stored run."""
+    _, rep = find_report(workspace, product, execution)
+    res = next((r for r in rep.results if r.test_id == test_id), None)
+    if res is None:
+        raise LabelError(f"{test_id} is not in {execution}")
+    status = str(getattr(res.status, "value", res.status))
+    if status not in FAILED:
+        raise LabelError(f"{test_id} did not fail in {execution} (status {status})")
+    if not reason.strip():
+        raise LabelError("a reason is required: the fact that decides the cause")
+    return record_label(workspace, test_id=test_id, status=status, message=res.message or "", label=label.strip().upper(),
+                        reason=reason.strip(), by=by.strip(), execution_id=execution)
 
 
 def from_labels(workspace: Path) -> list[FailureExample]:

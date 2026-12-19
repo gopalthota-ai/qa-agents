@@ -1160,29 +1160,45 @@ def models_key_revoke(name: str, keys_file: Path | None = None) -> None:
     console.print(f"revoked {KeyStore(keys_file or DEFAULT_KEYS).revoke(name)} key(s) named {name}")
 
 
+@models_app.command("failures")
+def models_failures(product: str, execution: str,
+                    unlabelled: Annotated[bool, typer.Option(help="only failures without a label yet")] = False) -> None:
+    """The failed tests of a run, what the classifier said, and any label recorded, to label with `qa models label`."""
+    from rich.table import Table as RichTable
+
+    from qa_core.training import LabelError, run_failures
+
+    try:
+        rows = run_failures(WORKSPACE, product, execution)
+    except LabelError as e:
+        console.print(f"[red]{e}[/red] (workspace {WORKSPACE}; set QA_WORKSPACE for runs started from the web UI)")
+        raise typer.Exit(2) from None
+    if unlabelled:
+        rows = [r for r in rows if not r["label"]]
+    if not rows:
+        console.print("no failures to label" if unlabelled else f"no failed tests in {execution}")
+        return
+    t = RichTable("test id", "status", "classifier said", "your label", "message")
+    for r in rows:
+        said = (r["classifier"] or "-") + (" (confirmed)" if r["confirmed"] else "")
+        t.add_row(r["test_id"], r["status"], said, r["label"] or "-", r["message"][:80].replace("\n", " "))
+    console.print(t)
+    console.print(f'label one with: qa models label {product} {execution} "<test id>" <LABEL> --reason "..." --by "..."')
+
+
 @models_app.command("label")
 def models_label(product: str, execution: str, test_id: str, label: str,
                  reason: Annotated[str, typer.Option(help="why: the fact that decides it")],
                  by: Annotated[str, typer.Option(help="who decided")]) -> None:
     """Record what really caused a failing test. These labels are the most valuable training examples."""
-    from qa_core.schemas import ExecutionReport
-    from qa_core.training import record_label
+    from qa_core.training import LabelError, label_failure
 
-    hit = next((WORKSPACE / "products" / product).rglob(f"{execution}.json"), None)
-    if hit is None:
-        console.print(f"[red]execution {execution} not found[/red]")
-        raise typer.Exit(2)
-    rep = ExecutionReport.model_validate_json(hit.read_text())
-    res = next((r for r in rep.results if r.test_id == test_id), None)
-    if res is None:
-        console.print(f"[red]{test_id} is not in {execution}[/red]")
-        raise typer.Exit(2)
     try:
-        record_label(WORKSPACE, test_id=test_id, status=str(res.status), message=res.message, label=label.upper(), reason=reason, by=by, execution_id=execution)
-    except ValueError as e:
+        rec = label_failure(WORKSPACE, product, execution, test_id, label, reason, by)
+    except LabelError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from None
-    console.print(f"labelled {test_id} as {label.upper()}")
+    console.print(f"labelled {test_id} as {rec['label']}")
 
 
 @models_app.command("training-data")
