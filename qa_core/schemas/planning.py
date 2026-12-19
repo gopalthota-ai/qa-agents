@@ -224,6 +224,49 @@ class SpecialistPlan(QAModel):
     assumptions: list[str] = Field(default_factory=list)
 
 
+class Transition(QAModel):
+    source: str
+    target: str
+    trigger: str
+    requirement_id: str = ""
+
+
+class StateModel(QAModel):
+    """An entity's states and the transitions the PRD states between them."""
+    entity: str
+    states: list[str] = Field(default_factory=list)
+    transitions: list[Transition] = Field(default_factory=list)
+    terminal: list[str] = Field(default_factory=list)
+
+
+class DecisionRow(QAModel):
+    condition: str
+    outcome: str
+    requirement_id: str = ""
+    defined: bool = True          # False: the PRD does not say what happens for this condition
+
+
+class DecisionTable(QAModel):
+    """A business rule that varies along one dimension (plan, role, state), one row per value."""
+    rule: str
+    dimension: str
+    requirement_ids: list[str] = Field(default_factory=list)
+    rows: list[DecisionRow] = Field(default_factory=list)
+
+
+class Invariant(QAModel):
+    """Something that must hold after every scenario ("never", "exactly once", "cannot exceed", "only … can")."""
+    text: str
+    kind: str
+    requirement_id: str = ""
+
+
+class BusinessModel(QAModel):
+    states: list[StateModel] = Field(default_factory=list)
+    decision_tables: list[DecisionTable] = Field(default_factory=list)
+    invariants: list[Invariant] = Field(default_factory=list)
+
+
 class CompletenessItem(QAModel):
     """Something the PRD does not say but a reviewer would raise. `kind` keeps inference honest:
     DERIVED       follows logically from an explicit requirement (tested as part of it)
@@ -417,6 +460,7 @@ class QualityPackage(QAModel):
     traceability: list[RequirementTrace] = Field(default_factory=list)
     prd_strategy: PrdStrategy | None = None
     completeness: CompletenessReview | None = None
+    business_model: BusinessModel | None = None
     test_cases: list[TestCase] = Field(default_factory=list)
     coverage_matrix: dict[str, Any] = Field(default_factory=dict)
     domain_plans: list[DomainPlan] = Field(default_factory=list)

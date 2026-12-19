@@ -58,8 +58,8 @@ def test_derived_requirements_become_scenarios_of_their_requirement(tmp_path):
     svc.create_requirements_product("mail")
     pkg = run_feature_workflow(svc, "mail", PRDS / "bulk-email.md", profile="quick", gateway=None, title="Bulk email")
     assert pkg.completeness is not None and pkg.completeness.items
-    derived = [c for c in pkg.test_cases if c.generated_by == "domain"]
-    assert derived and all(c.trace.notes.startswith("derived: ") for c in derived)
+    derived = [c for c in pkg.test_cases if c.trace.notes.startswith("derived: ")]
+    assert derived and all(c.generated_by == "domain" for c in derived)
     em3 = next(t for t in pkg.traceability if t.requirement_id == "EM-3")
     assert any(lk.kind == "case" and lk.verdict == "RELEVANT" and lk.target in {c.id for c in derived} for lk in em3.links)
     st = pkg.prd_strategy

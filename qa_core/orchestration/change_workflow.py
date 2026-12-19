@@ -67,6 +67,7 @@ class _S(TypedDict, total=False):
     target_versions: list[str]
     requirement_review: dict
     completeness: Any
+    business_model: Any
     traceability: list
     trace_findings: list[str]
 
@@ -137,6 +138,9 @@ def _n_functional(s: _S) -> dict:
         if s.get("completeness") is not None:
             from qa_core.completeness import derived_cases
             cases += derived_cases(s["completeness"], reqs, len(cases) + 1)
+        if s.get("business_model") is not None:
+            from qa_core.business_model import model_cases
+            cases += model_cases(s["business_model"], reqs, len(cases) + 1)
     cases += roles.functional_quality(s["ctx"], s["digest"], cases, reqs, len(cases))
     # generic cases inherit a requirement only when they share its code AND are about the same thing (semantic check)
     for c in cases:
@@ -359,11 +363,16 @@ def run_feature_workflow(svc: IntelligenceService, product_id: str, doc: Path, p
     # what the PRD forgot: derived requirements (tested as part of the requirement), questions, obligations and recommendations
     from qa_core.completeness import review_completeness
     completeness = review_completeness(reqs, text)
+    from qa_core.business_model import build_model, model_questions
+    business = build_model(reqs)
+    completeness.items += model_questions(business)
     state = build_graph().invoke({"svc": svc, "product_id": product_id, "workflow": "feature", "profile": prof, "gateway": gateway, "snap": snap,
                                   "base_snap": None, "changeset": cs, "diff_text": "", "requirements": reqs,
-                                  "requirement_review": review, "completeness": completeness})
+                                  "requirement_review": review, "completeness": completeness,
+                                  "business_model": business})
     pkg: QualityPackage = state["package"]
     pkg.completeness = completeness
+    pkg.business_model = business
     pkg.budget.tokens_used += budget.tokens_used
     pkg.budget.calls += budget.calls
     return pkg

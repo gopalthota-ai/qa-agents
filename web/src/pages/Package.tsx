@@ -180,6 +180,8 @@ function RequirementSections({ p }: { p: any }) {
       </Card>
 
       {p.completeness && (p.completeness.items || []).length > 0 && <CompletenessCard c={p.completeness} reqs={reqs} />}
+      {p.business_model && ((p.business_model.states || []).length + (p.business_model.decision_tables || []).length + (p.business_model.invariants || []).length) > 0 &&
+        <BusinessModelCard m={p.business_model} />}
       {p.prd_strategy && <PrdStrategyCard st={p.prd_strategy} reqs={reqs} pid={p.product_id} run={p.run_id} />}
       {(p.prd_strategy?.specialists || []).length > 0 && <SpecialistsCard plans={p.prd_strategy.specialists} reqs={reqs} />}
 
@@ -461,6 +463,33 @@ function CompletenessCard({ c, reqs }: { c: any; reqs: any[] }) {
           ))}
         </div>
       ))}
+    </Card>
+  );
+}
+
+
+function BusinessModelCard({ m }: { m: any }) {
+  return (
+    <Card title="Business model">
+      <p className="muted">States, rules and invariants read from the requirements. Each stated transition and each defined rule becomes a test
+        case; undefined cells and missing transitions become questions above.</p>
+      {(m.states || []).map((sm: any) => (
+        <div key={sm.entity}>
+          <h3>{sm.entity}: states {sm.states.join(" · ")}{sm.terminal.length ? <span className="muted"> (final: {sm.terminal.join(", ")})</span> : null}</h3>
+          <Table cols={["From", "To", "When", "Requirement"]} rows={sm.transitions.map((t: any) => [t.source, t.target, t.trigger, t.requirement_id])} />
+        </div>
+      ))}
+      {(m.decision_tables || []).map((tb: any) => (
+        <div key={tb.rule}>
+          <h3>Rule: {tb.rule}, by {tb.dimension}</h3>
+          <Table cols={[tb.dimension, "Outcome", "Requirement"]}
+            rows={tb.rows.map((r: any) => [r.condition, r.defined ? r.outcome : <span className="badge warn">not specified</span>, r.requirement_id || "-"])} />
+        </div>
+      ))}
+      {(m.invariants || []).length > 0 && (
+        <><h3>Invariants (must hold after every scenario)</h3>
+          <Table cols={["Kind", "Invariant", "Requirement"]} rows={m.invariants.map((iv: any) => [iv.kind, iv.text, iv.requirement_id])} /></>
+      )}
     </Card>
   );
 }

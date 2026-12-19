@@ -155,6 +155,17 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
             if its:
                 md_gap += [f"**{label}**", "", *[f"- ({i.severity}) {i.text} — {', '.join(i.requirement_ids)}" + (f" [{'; '.join(i.references)}]" if i.references else "") for i in its], ""]
     md += md_gap
+    bm = p.business_model
+    if bm is not None and (bm.states or bm.decision_tables or bm.invariants):
+        md += ["### 0b. Business model", ""]
+        for sm in bm.states:
+            md += [f"**{sm.entity}**: {' · '.join(sm.states)}" + (f" (final: {', '.join(sm.terminal)})" if sm.terminal else ""), "",
+                   "| from | to | when | requirement |", "|---|---|---|---|", *[f"| {t.source} | {t.target} | {t.trigger} | {t.requirement_id} |" for t in sm.transitions], ""]
+        for tb in bm.decision_tables:
+            md += [f"**Rule: {tb.rule}, by {tb.dimension}**", "", f"| {tb.dimension} | outcome | requirement |", "|---|---|---|",
+                   *[f"| {r.condition} | {r.outcome if r.defined else '**not specified**'} | {r.requirement_id or '-'} |" for r in tb.rows], ""]
+        if bm.invariants:
+            md += ["**Invariants**", "", *[f"- ({iv.kind}) {iv.text} — {iv.requirement_id}" for iv in bm.invariants], ""]
     md += ["### 1. Summary", "", f"**Risk: {st.risk_level}.** {st.summary}", "",
            "### 2. Objectives", "", *[f"- {o}" for o in st.objectives], "",
            "### 3. Scope", "", *[f"- In: {x}" for x in st.scope_in], *[f"- Out: {x}" for x in st.scope_out], ""]
