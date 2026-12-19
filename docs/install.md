@@ -10,14 +10,21 @@ UI, and Ollama for local models.
 
 ## Install as a tool (users)
 
+From a release (includes the web UI):
+
 ```bash
-uv tool install git+https://github.com/gopalthota-ai/qa-agents          # CLI, analyzers (Python, TypeScript), planning, execution
-uv tool install "qa-agents[server] @ git+https://github.com/gopalthota-ai/qa-agents"   # also `qa serve` (REST API + web UI)
+uv tool install "qa-agents[server] @ https://github.com/gopalthota-ai/qa-agents/releases/download/v0.7.0/qa_agents-0.7.0-py3-none-any.whl"
 qa doctor
+qa serve        # REST API + web UI at http://127.0.0.1:8080/agents/qa/
 ```
 
-The web UI files are not in the Python package: `qa serve` from a source checkout (below) or the container image in
-`deployment/` serves them.
+From the latest source, command line only (the web UI is built separately, so a `git+` install has none):
+
+```bash
+uv tool install git+https://github.com/gopalthota-ai/qa-agents          # CLI, analyzers (Python, TypeScript), planning, execution
+```
+
+For the web UI from source, use a source checkout (below) or the container image in `deployment/`.
 
 ## Steps (from source)
 

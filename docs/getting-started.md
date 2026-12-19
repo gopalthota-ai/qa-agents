@@ -33,7 +33,7 @@ ollama pull qwen3-coder:30b     # reasoning and test code; needs roughly 20 GB o
 ollama pull qwen3:8b            # classifying test failures
 ```
 
-If you only want the command line, `uv tool install git+https://github.com/gopalthota-ai/qa-agents` is enough. The web UI needs the source checkout above.
+Without a source checkout, install a release instead; it includes the web UI: `uv tool install "qa-agents[server] @ https://github.com/gopalthota-ai/qa-agents/releases/download/v0.7.0/qa_agents-0.7.0-py3-none-any.whl"`. For the command line only, `uv tool install git+https://github.com/gopalthota-ai/qa-agents` is enough.
 
 ## 3. Open the web UI
 
