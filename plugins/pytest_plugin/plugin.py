@@ -96,6 +96,8 @@ class PytestPlugin:
         elif not conv.identities and auth.get("token"):
             # no identity fixtures in the project, but the product configures a test-environment token: tests act as that user
             conv = dataclasses.replace(conv, identities=[Identity(fixture=generator.TEST_USER_FIXTURE)], seed=list(plan.get("seed") or []))
+        if any(d.get("kind") == "smtp" for d in (plan.get("dependencies") or [])):
+            conv = dataclasses.replace(conv, mailbox=True)
         endpoints: list[dict[str, Any]] = plan.get("endpoints", [])
         by_id = {e["id"]: e for e in endpoints}
         sources: list[str] = []

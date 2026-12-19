@@ -33,6 +33,7 @@ class PytestConventions:
     python: str = "3.12"
     project_root: str = ""      # Python project folder inside the repo ("" = repo root); pytest runs from here
     seed: list[dict] = field(default_factory=list)   # API calls that create known test data before the tests (product config `seed`)
+    mailbox: bool = False                            # the product has an SMTP simulator dependency: tests get `qa_mailbox`
 
     def by_tenant(self) -> dict[str, list[Identity]]:
         out: dict[str, list[Identity]] = {}
