@@ -21,7 +21,7 @@ in the sandbox (`docs/enterprise-execution.md`). Phase 5 decides releases on tha
 Phase 6 makes it a product (`docs/platform.md`): REST API, web UI, the aiagentgalaxy.ai portal shell, Python SDK, MCP
 server, GitHub Action, TestRail/Xray/Zephyr/Confluence/Jira integrations, out-of-process plugins with a certification
 suite, a second reference app (TypeScript), portability runs, and release engineering (SBOM, license review, signing).
-Install: `docs/install.md`. Hosting: `deployment/README.md`. Open maintainer decisions are listed in `docs/platform.md`.
+New here? Start with `docs/getting-started.md`. Install: `docs/install.md`. Hosting: `deployment/README.md`. Open maintainer decisions are listed in `docs/platform.md`.
 
 ## Principles
 
