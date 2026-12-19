@@ -1,0 +1,129 @@
+# Payments pack: charges, subscriptions, refunds, webhooks and money correctness. General knowledge about payment systems, not the
+# product's confirmed behaviour until the product owner agrees; compliance items need review by someone accountable for it.
+id: payments
+title: Payments, billing and subscriptions
+detect: {keywords: ['\bpay\w*', '\bbilling\b', '\binvoic\w*', '\brefund\w*', '\bsubscri\w*', '\bcharg\w*', '\bcheckout\b', '\bplans?\b',
+                    '\bprices?\b', '\bstripe\b', '\brazorpay\b', '\bpaypal\b', '\bcredits?\b'], min_hits: 2}
+rules:
+  - id: PAY-IDEMPOTENT-001
+    kind: DERIVED
+    category: idempotency
+    severity: critical
+    when: ['\b(pay\w*|charg\w*|checkout|subscri\w*|purchas\w*)\b']
+    unless: ['\b(idempot\w*|double[- ]charg\w*|charged (only )?once)\b']
+    text: 'A payment request repeated (double click, client retry after timeout) charges the customer once.'
+    why: 'Double charges are the most damaging money defect and are caused by ordinary retries.'
+    scenarios: [double click on pay, client retry after a timeout, the same request from two tabs]
+    oracles: [one charge at the provider, one payment record]
+  - id: PAY-WEBHOOK-ORDER-002
+    kind: QUESTION
+    category: ordering
+    severity: high
+    when: ['\b(webhooks?|events?|callbacks?)\b']
+    unless: ['\b(out of order|ordering|sequence|latest event wins)\b']
+    text: 'What happens when payment events arrive out of order (for example "cancelled" before "activated"), late, or for an unknown subscription?'
+    why: 'Out-of-order events leave subscriptions active after cancellation or cancelled after payment.'
+    scenarios: [cancelled arrives before activated, an event days late, an event for an unknown customer]
+    oracles: [the final state matches the provider's latest state]
+  - id: PAY-RECONCILE-003
+    kind: RECOMMENDED
+    category: reconciliation
+    severity: critical
+    when: ['\b(pay\w*|charg\w*|subscri\w*|refund\w*|invoic\w*)\b']
+    unless: ['\breconcil\w*\b']
+    text: 'Regularly reconcile payments, refunds and subscription states with the payment provider, and alert on any difference.'
+    why: 'Missed webhooks leave paid customers without access or unpaid customers with access, unnoticed.'
+    scenarios: [a webhook never arrives, a refund made in the provider's dashboard]
+    oracles: [reconciliation finds and reports every difference]
+  - id: PAY-MONEY-004
+    kind: DERIVED
+    category: money arithmetic
+    severity: high
+    when: ['\b(prices?|amounts?|totals?|tax\w*|discount\w*|prorat\w*|currenc\w*|credits?)\b']
+    unless: ['\b(minor units|cents|paise|decimal|rounding)\b']
+    text: 'Amounts are stored and computed in minor units (or exact decimals) with a stated rounding rule, never floating point.'
+    why: 'Floating-point money produces totals off by a cent that don''t reconcile.'
+    scenarios: [0.1 + 0.2, a discount that produces a fraction of a cent, a currency with no minor unit (JPY), a currency with three (KWD)]
+    oracles: [totals match to the minor unit, rounding follows the stated rule]
+  - id: PAY-REFUND-005
+    kind: QUESTION
+    category: refunds
+    severity: high
+    when: ['\b(refund\w*|cancel\w*|downgrad\w*)\b']
+    unless: ['\b(partial refund|full refund|refund (policy|rules?|window))\b']
+    text: 'Which refunds are allowed (full, partial, after how long), what happens to access after a refund, and can a refund exceed the amount paid?'
+    why: 'Refund rules decide money owed; unclear rules give over-refunds or customers keeping access after a refund.'
+    scenarios: [full refund, partial refund, a second refund exceeding the paid amount, refund after the window]
+    oracles: [total refunded never exceeds the amount paid, access follows the refund rule]
+  - id: PAY-FAILED-RENEWAL-006
+    kind: QUESTION
+    category: dunning
+    severity: high
+    when: ['\b(subscri\w*|renew\w*|recurring|monthly|yearly|annual\w*)\b']
+    unless: ['\b(dunning|failed (payment|renewal)|grace period|past[- ]due)\b']
+    text: 'What happens when a renewal payment fails: retries, grace period, notifications, and when access ends?'
+    why: 'Customers lose access on the first failed card attempt, or keep it forever without paying.'
+    scenarios: [renewal fails once then succeeds, renewal fails until the grace period ends]
+    oracles: [access follows the stated grace rules]
+  - id: PAY-PRORATE-007
+    kind: QUESTION
+    category: plan changes
+    severity: medium
+    when: ['\b(upgrad\w*|downgrad\w*|change (the )?plan|switch\w* plans?)\b']
+    unless: ['\bprorat\w*\b']
+    text: 'How are mid-period plan changes charged or credited (proration), and when does the new plan take effect?'
+    why: 'Customers are charged twice for the same period or get the higher plan without paying.'
+    scenarios: [upgrade mid-period, downgrade mid-period, upgrade on the last day]
+    oracles: [the amount charged matches the stated proration rule]
+  - id: PAY-ENTITLEMENT-008
+    kind: DERIVED
+    category: entitlements
+    severity: critical
+    when: ['\b(paid features?|access|plans?|tiers?|premium|pro\b|subscri\w*)\b']
+    unless: ['\bonly after (the )?payment (is )?(confirmed|verified)\b']
+    text: 'Paid features are granted only after the payment is confirmed by the provider (verified signature or server-side check), never from the client''s word alone.'
+    why: 'Trusting the browser''s "payment succeeded" lets anyone unlock paid features.'
+    scenarios: [a forged client confirmation, a payment that is pending, a confirmed payment]
+    oracles: [features unlock only after server-side confirmation]
+  - id: PAY-PCI-009
+    kind: OBLIGATION
+    category: compliance
+    severity: high
+    when: ['\b(cards?|card details|checkout|pay\w*)\b']
+    unless: ['\b(pci|tokeni[sz]\w*|hosted (checkout|fields|page))\b']
+    text: 'Card data handling falls under PCI DSS; using the provider''s hosted checkout or fields keeps card numbers out of your systems (smallest scope).'
+    why: 'Card numbers in your logs or database bring full PCI scope and breach liability.'
+    scenarios: [card numbers never appear in logs, requests or the database]
+    oracles: [no primary account number (PAN) stored or logged anywhere]
+    references: [PCI DSS v4.0]
+  - id: PAY-SCA-010
+    kind: OBLIGATION
+    category: compliance
+    severity: medium
+    when: ['\b(cards?|checkout|pay\w*)\b']
+    unless: ['\b(3ds|3-d secure|sca|strong customer authentication)\b']
+    text: 'Payments from customers in the EEA and UK may require Strong Customer Authentication (3-D Secure).'
+    why: 'Without SCA flows, European card payments are declined.'
+    scenarios: [a card that requires 3DS, a 3DS challenge abandoned]
+    oracles: [the payment completes after authentication, an abandoned challenge leaves no charge]
+    references: [PSD2 SCA, EMV 3-D Secure]
+  - id: PAY-DISPUTE-011
+    kind: QUESTION
+    category: disputes
+    severity: medium
+    when: ['\b(pay\w*|charg\w*|subscri\w*)\b']
+    unless: ['\b(disput\w*|chargebacks?)\b']
+    text: 'What happens to the customer''s access and account when a payment is disputed (chargeback)?'
+    why: 'Disputed payments keep access, or the account is locked with no way back.'
+    scenarios: [a dispute opened, a dispute won, a dispute lost]
+    oracles: [access and records follow the stated dispute rules]
+  - id: PAY-TRIAL-012
+    kind: QUESTION
+    category: plan changes
+    severity: medium
+    when: ['\btrials?\b']
+    unless: ['\b(trial (ends|expir\w*)|after the trial)\b']
+    text: 'What happens when a trial ends without a payment method, and can a customer start a second trial?'
+    why: 'Trials never end, or customers repeat free trials indefinitely.'
+    scenarios: [trial ends without a card, trial ends with a card, a second trial for the same customer]
+    oracles: [access after the trial follows the stated rule, one trial per customer if so stated]

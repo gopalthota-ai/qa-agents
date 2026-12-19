@@ -144,6 +144,28 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
     md: list[str] = []
     if heading:
         md += [f"# Test strategy: {p.changeset.title or p.run_id}", "", f"Product `{p.product_id}` · run `{p.run_id}` · {p.generated_at[:10]}", ""]
+    cr = p.completeness
+    md_gap: list[str] = []
+    if cr is not None and cr.items:
+        names = {"CONTRADICTION": "Contradictions", "OBLIGATION": "Possible obligations (confirm with legal or compliance)", "DERIVED": "Derived requirements (added to the test design)",
+                 "QUESTION": "Open questions", "RECOMMENDED": "Recommendations (product owner decides)", "ASSUMPTION": "Assumptions"}
+        md_gap += ["### 0. What the PRD doesn't say", "", cr.summary, ""]
+        for k, label in names.items():
+            its = [i for i in cr.items if i.kind == k]
+            if its:
+                md_gap += [f"**{label}**", "", *[f"- ({i.severity}) {i.text} — {', '.join(i.requirement_ids)}" + (f" [{'; '.join(i.references)}]" if i.references else "") for i in its], ""]
+    md += md_gap
+    bm = p.business_model
+    if bm is not None and (bm.states or bm.decision_tables or bm.invariants):
+        md += ["### 0b. Business model", ""]
+        for sm in bm.states:
+            md += [f"**{sm.entity}**: {' · '.join(sm.states)}" + (f" (final: {', '.join(sm.terminal)})" if sm.terminal else ""), "",
+                   "| from | to | when | requirement |", "|---|---|---|---|", *[f"| {t.source} | {t.target} | {t.trigger} | {t.requirement_id} |" for t in sm.transitions], ""]
+        for tb in bm.decision_tables:
+            md += [f"**Rule: {tb.rule}, by {tb.dimension}**", "", f"| {tb.dimension} | outcome | requirement |", "|---|---|---|",
+                   *[f"| {r.condition} | {r.outcome if r.defined else '**not specified**'} | {r.requirement_id or '-'} |" for r in tb.rows], ""]
+        if bm.invariants:
+            md += ["**Invariants**", "", *[f"- ({iv.kind}) {iv.text} — {iv.requirement_id}" for iv in bm.invariants], ""]
     md += ["### 1. Summary", "", f"**Risk: {st.risk_level}.** {st.summary}", "",
            "### 2. Objectives", "", *[f"- {o}" for o in st.objectives], "",
            "### 3. Scope", "", *[f"- In: {x}" for x in st.scope_in], *[f"- Out: {x}" for x in st.scope_out], ""]
@@ -181,6 +203,9 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
             if sp.model:
                 md += [f"{sp.model_title}:", "", "| | detail | requirements | reference | covered by |", "|---|---|---|---|---|",
                        *[f"| **{m.title}** | {m.detail} | {', '.join(m.requirement_ids)} | {m.reference} | {m.test} |" for m in sp.model], ""]
+            if sp.calculations:
+                md += ["Capacity model:", "", "| | value | where it comes from |", "|---|---|---|",
+                       *[f"| **{c.metric}** | {c.value} | {c.basis} |" for c in sp.calculations], ""]
             md += ["Tests:", "", "| priority | test | why | how | when |", "|---|---|---|---|---|",
                    *[f"| {t.priority} | **{t.name}** | {t.why} | {t.how} | {t.stage} |" for t in sp.tests], ""]
             for label, items in (("Questions for the product owner", sp.gaps), ("Environment and data", sp.environment), ("Tools", sp.tools),

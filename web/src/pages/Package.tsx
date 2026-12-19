@@ -179,6 +179,9 @@ function RequirementSections({ p }: { p: any }) {
         </p>
       </Card>
 
+      {p.completeness && (p.completeness.items || []).length > 0 && <CompletenessCard c={p.completeness} reqs={reqs} />}
+      {p.business_model && ((p.business_model.states || []).length + (p.business_model.decision_tables || []).length + (p.business_model.invariants || []).length) > 0 &&
+        <BusinessModelCard m={p.business_model} />}
       {p.prd_strategy && <PrdStrategyCard st={p.prd_strategy} reqs={reqs} pid={p.product_id} run={p.run_id} />}
       {(p.prd_strategy?.specialists || []).length > 0 && <SpecialistsCard plans={p.prd_strategy.specialists} reqs={reqs} />}
 
@@ -402,6 +405,12 @@ function SpecialistsCard({ plans, reqs }: { plans: any[]; reqs: any[] }) {
                 rows={sp.model.map((m: any) => [<strong>{m.title}</strong>, m.detail, ids(m.requirement_ids), m.reference, m.test])} />
             </>
           )}
+          {(sp.calculations || []).length > 0 && (
+            <>
+              <h3>Capacity model</h3>
+              <Table cols={["", "Value", "Where it comes from"]} rows={sp.calculations.map((c: any) => [<strong>{c.metric}</strong>, c.value, c.basis])} />
+            </>
+          )}
           <h3>Tests</h3>
           <Table cols={["Priority", "Test", "Why", "How", "When"]}
             rows={(sp.tests || []).map((t: any) => [<Badge v={t.priority} />, <strong>{t.name}</strong>, t.why, t.how, t.stage])} />
@@ -419,6 +428,73 @@ function SpecialistsCard({ plans, reqs }: { plans: any[]; reqs: any[] }) {
             </div>
           </div>
         </>
+      )}
+    </Card>
+  );
+}
+
+
+const KIND_LABEL: Record<string, [string, string, string]> = {
+  CONTRADICTION: ["bad", "Contradictions", "Two requirements can't both hold; resolve before testing."],
+  OBLIGATION: ["bad", "Possible obligations", "External rules (law, standards, provider policies) that may apply. Confirm with legal or compliance; not the product's requirement until agreed."],
+  DERIVED: ["warn", "Derived requirements", "Follow logically from what the PRD says; they are added to the test design of the requirement they come from."],
+  QUESTION: ["warn", "Open questions", "The PRD must answer these before the behaviour can be tested."],
+  RECOMMENDED: ["info", "Recommendations", "Good practice for this kind of product; the product owner decides."],
+  ASSUMPTION: ["muted", "Assumptions", "What the test plan assumes until someone says otherwise."],
+};
+
+function CompletenessCard({ c, reqs }: { c: any; reqs: any[] }) {
+  const text = (id: string) => reqs.find((r) => r.id === id)?.text;
+  return (
+    <Card title="What the PRD doesn't say">
+      <p className="lead">{c.summary}</p>
+      <p className="muted">Found by reviewing the PRD against {c.domains.join(", ")} knowledge. Each item is labelled so general knowledge is never
+        presented as your requirement.</p>
+      {Object.keys(KIND_LABEL).filter((k) => c.items.some((i: any) => i.kind === k)).map((k) => (
+        <div key={k}>
+          <h3><span className={`badge ${KIND_LABEL[k][0]}`}>{c.items.filter((i: any) => i.kind === k).length}</span> {KIND_LABEL[k][1]}</h3>
+          <p className="muted">{KIND_LABEL[k][2]}</p>
+          {c.items.filter((i: any) => i.kind === k).map((i: any) => (
+            <details key={i.id} className="why">
+              <summary><Badge v={i.severity} /> {i.text}{" "}
+                <span className="muted">({i.requirement_ids.map((r: string) => <span key={r} title={text(r)}>{r} </span>)})</span></summary>
+              <div className="whybody">
+                {i.why && <><strong>Why it matters</strong><p>{i.why}</p></>}
+                {(i.scenarios || []).length > 0 && <><strong>Scenarios to test</strong><Bullets items={i.scenarios} /></>}
+                {(i.oracles || []).length > 0 && <><strong>How a test can tell</strong><Bullets items={i.oracles} /></>}
+                {(i.references || []).length > 0 && <><strong>References</strong><p>{i.references.join(" · ")}</p></>}
+                <p className="muted">{i.category} · {i.source}</p>
+              </div>
+            </details>
+          ))}
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+
+function BusinessModelCard({ m }: { m: any }) {
+  return (
+    <Card title="Business model">
+      <p className="muted">States, rules and invariants read from the requirements. Each stated transition and each defined rule becomes a test
+        case; undefined cells and missing transitions become questions above.</p>
+      {(m.states || []).map((sm: any) => (
+        <div key={sm.entity}>
+          <h3>{sm.entity}: states {sm.states.join(" · ")}{sm.terminal.length ? <span className="muted"> (final: {sm.terminal.join(", ")})</span> : null}</h3>
+          <Table cols={["From", "To", "When", "Requirement"]} rows={sm.transitions.map((t: any) => [t.source, t.target, t.trigger, t.requirement_id])} />
+        </div>
+      ))}
+      {(m.decision_tables || []).map((tb: any) => (
+        <div key={tb.rule}>
+          <h3>Rule: {tb.rule}, by {tb.dimension}</h3>
+          <Table cols={[tb.dimension, "Outcome", "Requirement"]}
+            rows={tb.rows.map((r: any) => [r.condition, r.defined ? r.outcome : <span className="badge warn">not specified</span>, r.requirement_id || "-"])} />
+        </div>
+      ))}
+      {(m.invariants || []).length > 0 && (
+        <><h3>Invariants (must hold after every scenario)</h3>
+          <Table cols={["Kind", "Invariant", "Requirement"]} rows={m.invariants.map((iv: any) => [iv.kind, iv.text, iv.requirement_id])} /></>
       )}
     </Card>
   );

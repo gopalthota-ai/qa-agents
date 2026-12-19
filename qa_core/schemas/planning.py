@@ -204,6 +204,13 @@ class SpecialistTest(QAModel):
     stage: str = "before release"   # PRD review | development | CI on every change | before release | after release
 
 
+class Calculation(QAModel):
+    """One step of a specialist's arithmetic (capacity, backlog, recovery), with where its inputs came from."""
+    metric: str
+    value: str
+    basis: str = ""          # "from EM-7", "assumption: peak is 10× average", "derived: backlog ÷ net drain rate"
+
+
 class SpecialistPlan(QAModel):
     """A specialist test architect's view of the PRD (performance, security, reliability, data integrity, UX, AI quality)."""
     role: str
@@ -222,6 +229,78 @@ class SpecialistPlan(QAModel):
     exit_criteria: list[str] = Field(default_factory=list)
     metrics: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
+    calculations: list[Calculation] = Field(default_factory=list)
+
+
+class Transition(QAModel):
+    source: str
+    target: str
+    trigger: str
+    requirement_id: str = ""
+
+
+class StateModel(QAModel):
+    """An entity's states and the transitions the PRD states between them."""
+    entity: str
+    states: list[str] = Field(default_factory=list)
+    transitions: list[Transition] = Field(default_factory=list)
+    terminal: list[str] = Field(default_factory=list)
+
+
+class DecisionRow(QAModel):
+    condition: str
+    outcome: str
+    requirement_id: str = ""
+    defined: bool = True          # False: the PRD does not say what happens for this condition
+
+
+class DecisionTable(QAModel):
+    """A business rule that varies along one dimension (plan, role, state), one row per value."""
+    rule: str
+    dimension: str
+    requirement_ids: list[str] = Field(default_factory=list)
+    rows: list[DecisionRow] = Field(default_factory=list)
+
+
+class Invariant(QAModel):
+    """Something that must hold after every scenario ("never", "exactly once", "cannot exceed", "only … can")."""
+    text: str
+    kind: str
+    requirement_id: str = ""
+
+
+class BusinessModel(QAModel):
+    states: list[StateModel] = Field(default_factory=list)
+    decision_tables: list[DecisionTable] = Field(default_factory=list)
+    invariants: list[Invariant] = Field(default_factory=list)
+
+
+class CompletenessItem(QAModel):
+    """Something the PRD does not say but a reviewer would raise. `kind` keeps inference honest:
+    DERIVED       follows logically from an explicit requirement (tested as part of it)
+    RECOMMENDED   good practice for this kind of product; the product owner decides
+    QUESTION      the PRD must answer it before the behaviour can be tested
+    OBLIGATION    an external rule (law, standard, provider policy) that may apply: needs human or legal confirmation
+    ASSUMPTION    what the test plan assumes until someone says otherwise
+    CONTRADICTION two requirements cannot both hold"""
+    id: str
+    kind: Literal["DERIVED", "RECOMMENDED", "QUESTION", "OBLIGATION", "ASSUMPTION", "CONTRADICTION"]
+    category: str                       # deduplication, consent, concurrency, recovery, billing, scheduling, cancellation, isolation, privacy...
+    severity: Literal["critical", "high", "medium", "low"] = "medium"
+    text: str                           # the missing requirement, recommendation, obligation or question, in plain words
+    why: str = ""                       # what goes wrong if it stays unspecified
+    requirement_ids: list[str] = Field(default_factory=list)   # the explicit requirements that raised it
+    source: str = ""                    # the rule that raised it, e.g. "core:bulk-dedup" or "email:EMAIL-SUPPRESSION-001"
+    scenarios: list[str] = Field(default_factory=list)          # test scenarios once it is decided
+    oracles: list[str] = Field(default_factory=list)            # how a test can tell it holds
+    references: list[str] = Field(default_factory=list)         # standards, laws, RFCs, provider policies
+
+
+class CompletenessReview(QAModel):
+    """What the PRD forgot: derived requirements, recommendations, open questions, obligations, assumptions and contradictions."""
+    domains: list[str] = Field(default_factory=list)            # domain packs that apply, e.g. ["core", "email"]
+    items: list[CompletenessItem] = Field(default_factory=list)
+    summary: str = ""
 
 
 class PrdStrategy(QAModel):
@@ -388,6 +467,8 @@ class QualityPackage(QAModel):
     requirement_review: dict[str, Any] = Field(default_factory=dict)   # document-level questions and gaps
     traceability: list[RequirementTrace] = Field(default_factory=list)
     prd_strategy: PrdStrategy | None = None
+    completeness: CompletenessReview | None = None
+    business_model: BusinessModel | None = None
     test_cases: list[TestCase] = Field(default_factory=list)
     coverage_matrix: dict[str, Any] = Field(default_factory=dict)
     domain_plans: list[DomainPlan] = Field(default_factory=list)

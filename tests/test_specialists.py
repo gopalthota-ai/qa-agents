@@ -52,3 +52,53 @@ def test_stated_targets_drive_the_performance_plan_and_ai_and_ui_architects_join
     assert any("300 ms" in m.reference for m in perf.model if "S-1" in m.requirement_ids)       # the PRD's own target wins over the product SLO
     assert p["ai"].verdict == "NEEDED" and any("injection" in t.name.lower() for t in p["ai"].tests)
     assert p["ux"].verdict == "NEEDED" and any("WCAG" in t.why for t in p["ux"].tests)
+
+
+def test_performance_architect_does_the_capacity_math_and_labels_assumptions():
+    from qa_core.specialists import performance
+    text = "E-1: The platform sends 100 million emails per day.\n"
+    reqs = R.extract(text, "x.md")
+    for r in reqs:
+        R.review(r, text)
+    p = performance(reqs, {}, no_code=True)
+    calc = {c.metric: c for c in p.calculations}
+    assert calc["average throughput"].value == "1,157 per second"
+    assert calc["peak throughput"].value == "11,574 per second" and calc["peak throughput"].basis.startswith("assumption")
+    assert calc["stress level"].value == "23,148 per second"
+    assert calc["time to clear the backlog"].value == "60 minutes"
+    assert any("10×" in a for a in p.assumptions) and any("100 KB" in a for a in p.assumptions)
+    assert any("recovery time" in g for g in p.gaps)
+
+
+def test_stated_peak_replaces_the_assumption():
+    from qa_core.specialists import performance
+    text = "R-1: The API handles 200 requests per second on average, with peak traffic at 3 times the average.\n"
+    reqs = R.extract(text, "x.md")
+    for r in reqs:
+        R.review(r, text)
+    calc = {c.metric: c for c in performance(reqs, {}, no_code=True).calculations}
+    assert calc["peak throughput"].value == "600 per second" and calc["peak throughput"].basis.startswith("from the PRD")
+
+
+def test_reliability_architect_covers_asynchronous_failure_modes():
+    from pathlib import Path
+    text = (Path(__file__).parent / "fixtures" / "prds" / "bulk-email.md").read_text()
+    reqs = R.extract(text, "x.md")
+    for r in reqs:
+        R.review(r, text)
+    rel = {p.area: p for p in build_specialists(reqs, [], None, no_code=True)}["reliability"]
+    titles = {m.title for m in rel.model}
+    assert {"Duplicate message", "Out-of-order events", "Poison message", "Dead-letter replay", "Backpressure", "Consumer restart"} <= titles
+    assert rel.tests[0].name == "End-to-end outcome checks" and "202" in rel.tests[0].why
+    assert any("eventual-consistency" in g for g in rel.gaps)
+    assert sum(m.title.startswith("Background job") for m in rel.model) == 1
+
+
+def test_quotas_and_caps_are_not_treated_as_platform_volume():
+    from qa_core.specialists import performance
+    text = "Q-1: Each workspace can send at most 50,000 emails per day on the Pro plan.\nQ-2: Campaigns are sent by background workers.\n"
+    reqs = R.extract(text, "x.md")
+    for r in reqs:
+        R.review(r, text)
+    p = performance(reqs, {}, no_code=True)
+    assert not p.calculations and any("total volume" in g for g in p.gaps)

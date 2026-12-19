@@ -66,6 +66,8 @@ class _S(TypedDict, total=False):
     ai_review: Any
     target_versions: list[str]
     requirement_review: dict
+    completeness: Any
+    business_model: Any
     traceability: list
     trace_findings: list[str]
 
@@ -133,6 +135,12 @@ def _n_functional(s: _S) -> dict:
             c.id = f"TC-{i:03d}"
         for r in reqs:
             cases += req_mod.design_cases(r, len(cases) + 1)
+        if s.get("completeness") is not None:
+            from qa_core.completeness import derived_cases
+            cases += derived_cases(s["completeness"], reqs, len(cases) + 1)
+        if s.get("business_model") is not None:
+            from qa_core.business_model import model_cases
+            cases += model_cases(s["business_model"], reqs, len(cases) + 1)
     cases += roles.functional_quality(s["ctx"], s["digest"], cases, reqs, len(cases))
     # generic cases inherit a requirement only when they share its code AND are about the same thing (semantic check)
     for c in cases:
@@ -236,7 +244,7 @@ def _n_package(s: _S) -> dict:
         existing = [d.test_id for d in s["regression"].decisions if d.decision.value in ("RUN", "REVIEW", "UPDATE", "EXPAND") and not d.test_id.startswith("proposed:")]
         prd = prd_strategy.build(cs.title, s["requirements"], s["cases"], s.get("traceability", []), list((s.get("requirement_review") or {}).get("questions", [])),
                                  s["matrix"].decisions, existing, no_code=s["svc"].is_requirements_only(s["product_id"]),
-                                 slos=s["svc"].product_config(s["product_id"]).get("slos"))
+                                 slos=s["svc"].product_config(s["product_id"]).get("slos"), completeness=s.get("completeness"))
     pkg = QualityPackage(product_id=s["product_id"], workflow=s["workflow"], profile=s["profile"].name, changeset=cs,
                          impact_summary={"endpoints": [e.node.id for e in imp.endpoints], "tests": [t.node.id for t in imp.tests], "tables": [t.node.id for t in imp.tables],
                                          "boundaries": imp.boundaries, "flags": imp.flags, "symbols": len([i for i in imp.impacted if i.node.type == NodeType.SYMBOL]),
@@ -352,10 +360,19 @@ def run_feature_workflow(svc: IntelligenceService, product_id: str, doc: Path, p
     kinds |= {tag_kinds[t] for r in reqs for t in r.tags if t in tag_kinds}
     cs = ChangeExtractor(svc.store, svc.repo_root(product_id), product_id).from_nodes(sorted(seeds), snap, source="feature", title=title or doc.stem,
                                                                                       description=text[:2000], kinds=sorted(kinds | {"code"}))
+    # what the PRD forgot: derived requirements (tested as part of the requirement), questions, obligations and recommendations
+    from qa_core.completeness import review_completeness
+    completeness = review_completeness(reqs, text)
+    from qa_core.business_model import build_model, model_questions
+    business = build_model(reqs)
+    completeness.items += model_questions(business)
     state = build_graph().invoke({"svc": svc, "product_id": product_id, "workflow": "feature", "profile": prof, "gateway": gateway, "snap": snap,
                                   "base_snap": None, "changeset": cs, "diff_text": "", "requirements": reqs,
-                                  "requirement_review": review})
+                                  "requirement_review": review, "completeness": completeness,
+                                  "business_model": business})
     pkg: QualityPackage = state["package"]
+    pkg.completeness = completeness
+    pkg.business_model = business
     pkg.budget.tokens_used += budget.tokens_used
     pkg.budget.calls += budget.calls
     return pkg
