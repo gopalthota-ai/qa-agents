@@ -1,0 +1,168 @@
+# Core pack: what any PRD tends to leave out. Applies to every product.
+# A rule fires when any `when` pattern (regex, case-insensitive) matches an explicit requirement, unless an `unless` pattern
+# matches anywhere in the document (the PRD already addresses it). `kind` keeps inference honest (see CompletenessItem).
+id: core
+title: Any product
+detect: {always: true}
+rules:
+  - id: core-bulk-duplicates
+    kind: QUESTION
+    category: deduplication
+    severity: high
+    when: ['\b(bulk|batch|import|lists?|campaigns?|multiple|many)\b']
+    unless: ['\b(duplicate|dedup\w*|unique|only once)\b']
+    text: 'What happens when the same item (person, record, address) appears more than once in one bulk operation or across lists?'
+    why: 'Duplicates are processed twice: double messages, double charges or double records.'
+    scenarios: [the same item twice in one request, the same item in two lists used together, case and whitespace variants of the same item]
+    oracles: [each distinct item is processed exactly once]
+  - id: core-bulk-partial-failure
+    kind: QUESTION
+    category: recovery
+    severity: high
+    when: ['\b(bulk|batch|import|campaigns?|all (?:selected|the))\b']
+    unless: ['\b(partial(?:ly)? fail\w*|some (?:items|rows) fail)\b']
+    text: 'If some items in a bulk operation fail, do the others still go through, and how is the user told which failed?'
+    why: 'Without a rule, one bad item either stops everything or fails silently.'
+    scenarios: [one invalid item among valid ones, a failure halfway through, retrying only the failed items]
+    oracles: [valid items complete, failed items are reported with a reason, a retry does not repeat successful items]
+  - id: core-bulk-limits
+    kind: QUESTION
+    category: limits
+    severity: medium
+    when: ['\b(bulk|batch|import|upload\w*|export\w*|lists?|search\w*|attachments?)\b']
+    unless: ['\b(at most|up to|maximum|max\.?|no more than|limit(?:ed)? to)\s*[\d,]+']
+    text: 'What are the maximum sizes (items per request, file size, rows per import, results per page)?'
+    why: 'Without limits, a large input exhausts memory or times out, and there is no boundary to test.'
+    scenarios: [exactly at the limit, one above the limit, a very large input]
+    oracles: [inputs above the limit are refused with a clear message, the system stays responsive]
+  - id: core-schedule-timezone
+    kind: QUESTION
+    category: scheduling
+    severity: high
+    when: ['\b(schedul\w*|send at|at \d{1,2}(:\d\d)?\s*(am|pm)?|daily|weekly|monthly|every (day|week|month)|end of (the )?(day|period|month)|expir\w*|renew\w*)\b']
+    unless: ['\btime ?zones?\b']
+    text: 'In which time zone are dates and times interpreted (the user''s, the account''s, UTC), and what happens across daylight-saving changes?'
+    why: 'A job scheduled for 02:30 on a daylight-saving night runs twice, never, or an hour off; period ends shift by a day across zones.'
+    scenarios: [a time in another zone, 02:30 on the spring-forward night, 01:30 on the fall-back night, end of month 28/29/30/31]
+    oracles: [it runs exactly once at the intended local time]
+  - id: core-schedule-missed
+    kind: QUESTION
+    category: scheduling
+    severity: medium
+    when: ['\b(schedul\w*|send at|daily|weekly|nightly|every \d+ \w+)\b']
+    unless: ['\b(missed|catch[- ]up|in the past)\b']
+    text: 'What happens to scheduled work whose time is in the past, or that falls while the system is down?'
+    why: 'After an outage, work is either lost or all fires at once.'
+    scenarios: [schedule a time already past, system down across the scheduled time, restart after a long outage]
+    oracles: [each scheduled item runs once, at a defined catch-up time, or is reported as missed]
+  - id: core-cancel-in-flight
+    kind: QUESTION
+    category: cancellation
+    severity: high
+    when: ['\b(cancel\w*|stop\w*|pause\w*|abort\w*|revoke\w*)\b']
+    unless: ['\b(in progress|in-flight|already (sent|started|processed)|while (running|sending|processing))\b']
+    text: 'Can it be cancelled while it is running, and what happens to the part already done?'
+    why: 'Cancelling mid-way can leave half-done work, or appear to cancel while work continues.'
+    scenarios: [cancel before start, cancel while running, cancel after completion, cancel twice]
+    oracles: [no new work starts after cancel is confirmed, completed work is reported, the state is consistent]
+  - id: core-delete-semantics
+    kind: QUESTION
+    category: data lifecycle
+    severity: high
+    when: ['\b(delet\w*|remov\w*|archiv\w*|purg\w*)\b']
+    unless: ['\b(soft[- ]delet\w*|hard[- ]delet\w*|permanent\w*|restor\w*|undo|retention)\b']
+    text: 'Is deletion permanent or reversible, what happens to related records, and how long is data kept?'
+    why: 'Related data is orphaned or lost; a deleted item may still be used by scheduled work.'
+    scenarios: [delete an item in use by scheduled work, delete and restore, delete a parent with children]
+    oracles: [no orphaned or dangling references, deleted items never reappear or get processed]
+  - id: core-who-may
+    kind: QUESTION
+    category: authorization
+    severity: high
+    when: ['\b(creat\w*|delet\w*|approv\w*|export\w*|send\w*|cancel\w*|refund\w*|invit\w*|chang\w*|configur\w*)\b']
+    unless: ['\b(roles?|permissions?|admins?|owners?|only (the )?\w+ (users?|members?)|authori[sz]\w*)\b']
+    text: 'Who may do this (which roles), and may anyone act on another customer''s or user''s data?'
+    why: 'Without stated permissions there is nothing to test access control against, and the default is often "anyone".'
+    scenarios: [each role attempts the action, a user acts on another account's data]
+    oracles: [only the stated roles succeed, cross-account access is refused]
+  - id: core-duplicate-delivery
+    kind: DERIVED
+    category: idempotency
+    severity: high
+    when: ['\b(webhooks?|callbacks?|events?|queues?|retr(y|ies)|messages?|notifications? from|jobs?|workers?|background)\b']
+    unless: ['\b(twice|idempot\w*|exactly once|at most once|duplicate)\b']
+    text: 'Receiving the same event, message or request twice must have the same effect as receiving it once.'
+    why: 'Events and messages are delivered at least once by design; retries after timeouts repeat work.'
+    scenarios: [the same event delivered twice, the same event redelivered after a timeout, two copies processed in parallel]
+    oracles: [one state change, one record, one notification]
+  - id: core-async-failure
+    kind: QUESTION
+    category: recovery
+    severity: high
+    when: ['\b(queues?|background|async\w*|workers?|jobs?|webhooks?|schedul\w*|pipelines?)\b']
+    unless: ['\b(retr(y|ies|ied)|dead[- ]letter|fail(s|ed|ure)? (is|are) (reported|shown|retried))\b']
+    text: 'When background work fails midway, is it retried, how many times, what is its final state, and who is told?'
+    why: 'Failed background work disappears silently or retries forever.'
+    scenarios: [the worker crashes midway, a dependency is down, retries are exhausted]
+    oracles: [work completes once or ends in a visible failed state, nothing is processed twice]
+  - id: core-dependency-outage
+    kind: QUESTION
+    category: resilience
+    severity: high
+    when: ['\b(provider|third[- ]party|external|integrat\w*|api of|gateway|smtp|webhooks?)\b']
+    unless: ['\b(outage|unavailable|down|time ?out|fallback)\b']
+    text: 'What should users see, and what should happen to their requests, when the outside service is slow or down?'
+    why: 'An outage of one provider turns into errors, lost requests or a pile-up of retries.'
+    scenarios: [provider times out, provider returns errors for 30 minutes, provider recovers]
+    oracles: [requests are kept or clearly refused, nothing is lost, backlog drains after recovery]
+  - id: core-audit-trail
+    kind: RECOMMENDED
+    category: auditability
+    severity: medium
+    when: ['\b(pay\w*|refund\w*|delet\w*|roles?|permissions?|approv\w*|billing|charge\w*|price\w*)\b']
+    unless: ['\baudit\w*\b']
+    text: 'Record who did what and when for sensitive changes (money, permissions, deletions, approvals).'
+    why: 'Without an audit trail, disputes and incidents cannot be investigated.'
+    scenarios: [each sensitive change writes an audit record]
+    oracles: [the record names the actor, action, target and time, and cannot be edited]
+  - id: core-notification-optout
+    kind: QUESTION
+    category: consent
+    severity: medium
+    when: ['\b(notif\w*|alerts?|digest\w*|reminders?|sms)\b']
+    unless: ['\b(opt[- ]?out|unsubscrib\w*|preferences?)\b']
+    text: 'Can users turn these notifications off, and how quickly does that take effect?'
+    why: 'Users keep receiving messages they turned off; for marketing this can break the law.'
+    scenarios: [opt out, then trigger a notification]
+    oracles: [no notification after the opt-out takes effect]
+  - id: core-personal-data
+    kind: OBLIGATION
+    category: privacy
+    severity: high
+    when: ['\b(e-?mail address\w*|phone\w*|names?|addresses|contacts?|personal|profiles?|recipients?|customers? data)\b']
+    unless: ['\b(gdpr|ccpa|cpra|privacy policy|data subject|retention)\b']
+    text: 'Personal data is processed; data-protection law (GDPR, CCPA/CPRA or local equivalents) may require consent, export, deletion and retention rules.'
+    why: 'Personal data handled without these rules is a legal and reputational risk.'
+    scenarios: [export a person's data, delete a person's data everywhere, personal data in logs]
+    oracles: [deletion removes the data from every store, logs do not contain personal data]
+    references: [GDPR, CCPA/CPRA]
+  - id: core-existing-data
+    kind: QUESTION
+    category: migration
+    severity: medium
+    when: ['\b(replac\w*|migrat\w*|new (version|format|flow)|instead of|no longer|existing)\b']
+    unless: ['\b(backfill\w*|existing (records|data|customers) (are|will))\b']
+    text: 'What happens to existing records, customers and in-progress work when this changes?'
+    why: 'Existing data in the old shape breaks the new behaviour, or work in progress is lost at cut-over.'
+    scenarios: [old records under the new rules, work started before the change and finished after it]
+    oracles: [old and new records behave as specified, nothing in progress is lost]
+  - id: core-observability
+    kind: RECOMMENDED
+    category: operability
+    severity: medium
+    when: ['\b(pay\w*|send\w*|deliver\w*|jobs?|queues?|webhooks?|sync\w*|imports?)\b']
+    unless: ['\b(metrics?|monitor\w*|alert\w*|dashboards?)\b']
+    text: 'Measure and alert on the critical flow (success rate, latency, backlog, failures) so problems are seen before customers report them.'
+    why: 'Silent failures in background or money flows are found by customers.'
+    scenarios: [a failure raises an alert, a backlog above the threshold raises an alert]
+    oracles: [metrics exist for success, failure and latency; alerts fire within the agreed time]

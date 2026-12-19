@@ -540,8 +540,9 @@ def trace(reqs: list[Requirement], cases: list[TestCase], regression_tests: list
         for c in cases:
             if r.id not in c.trace.requirement_ids:
                 continue
-            derived = c.generated_by == "template" and c.title.startswith(f"{r.id}:")
-            verdict, why = ("RELEVANT", "designed from this requirement's acceptance criteria") if derived else relevance(
+            derived = c.generated_by in ("template", "domain") and c.title.startswith(f"{r.id}:")
+            verdict, why = ("RELEVANT", "derived from this requirement by the completeness review" if c.generated_by == "domain"
+                            else "designed from this requirement's acceptance criteria") if derived else relevance(
                 r.text, f"{c.title} {' '.join(c.steps)} {c.capability_id}")
             judged = "rules"
             if c.id in rejected and verdict != "UNRELATED":

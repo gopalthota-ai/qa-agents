@@ -144,6 +144,17 @@ def render_prd_strategy(p: QualityPackage, heading: bool = True) -> str:
     md: list[str] = []
     if heading:
         md += [f"# Test strategy: {p.changeset.title or p.run_id}", "", f"Product `{p.product_id}` · run `{p.run_id}` · {p.generated_at[:10]}", ""]
+    cr = p.completeness
+    md_gap: list[str] = []
+    if cr is not None and cr.items:
+        names = {"CONTRADICTION": "Contradictions", "OBLIGATION": "Possible obligations (confirm with legal or compliance)", "DERIVED": "Derived requirements (added to the test design)",
+                 "QUESTION": "Open questions", "RECOMMENDED": "Recommendations (product owner decides)", "ASSUMPTION": "Assumptions"}
+        md_gap += ["### 0. What the PRD doesn't say", "", cr.summary, ""]
+        for k, label in names.items():
+            its = [i for i in cr.items if i.kind == k]
+            if its:
+                md_gap += [f"**{label}**", "", *[f"- ({i.severity}) {i.text} — {', '.join(i.requirement_ids)}" + (f" [{'; '.join(i.references)}]" if i.references else "") for i in its], ""]
+    md += md_gap
     md += ["### 1. Summary", "", f"**Risk: {st.risk_level}.** {st.summary}", "",
            "### 2. Objectives", "", *[f"- {o}" for o in st.objectives], "",
            "### 3. Scope", "", *[f"- In: {x}" for x in st.scope_in], *[f"- Out: {x}" for x in st.scope_out], ""]

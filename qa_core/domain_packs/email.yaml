@@ -1,0 +1,153 @@
+# Email pack: sending, delivery, consent and deliverability. Recommendations and obligations here are general knowledge about email
+# systems; they are not the product's confirmed behaviour until the product owner agrees. Legal items need legal review.
+id: email
+title: Email sending and delivery
+detect: {keywords: ['\be-?mails?\b', '\bsmtp\b', '\bcampaigns?\b', '\bnewsletters?\b', '\bunsubscrib\w*', '\bbounc\w*', '\brecipients?\b',
+                    '\bmailbox\w*', '\bdeliverab\w*', '\bsender\w*', '\binbox\w*'], min_hits: 2}
+rules:
+  - id: EMAIL-SUPPRESSION-001
+    kind: OBLIGATION
+    category: consent
+    severity: critical
+    when: ['\b(campaigns?|marketing|newsletters?|bulk|broadcast\w*|unsubscrib\w*|lists?)\b']
+    unless: ['\bsuppress\w*\b']
+    text: 'Unsubscribed, complained and hard-bounced recipients must never receive marketing email, including when they unsubscribe while a campaign is already being sent.'
+    why: 'Sending to unsubscribed people breaks anti-spam law and damages sender reputation for every customer on the platform.'
+    scenarios: [unsubscribed before the campaign is queued, unsubscribed after queueing but before sending, unsubscribed during a retry, suppression service unavailable, contact re-imported after unsubscribing]
+    oracles: [no outbound message to a suppressed address, the suppression decision is recorded]
+    references: [CAN-SPAM Act, CASL, GDPR consent, Gmail and Yahoo bulk sender requirements]
+  - id: EMAIL-UNSUB-002
+    kind: OBLIGATION
+    category: consent
+    severity: high
+    when: ['\b(campaigns?|marketing|newsletters?|bulk|digest\w*|promotion\w*)\b']
+    unless: ['\b(one[- ]click|list-unsubscribe|rfc ?8058)\b']
+    text: 'Marketing email needs a working unsubscribe link and one-click List-Unsubscribe headers, honoured within the legal time limit.'
+    why: 'Large mailbox providers reject or spam-folder bulk mail without one-click unsubscribe.'
+    scenarios: [one-click unsubscribe via the header, unsubscribe via the link, unsubscribe honoured before the next send]
+    oracles: [List-Unsubscribe and List-Unsubscribe-Post headers present and working]
+    references: [RFC 8058, RFC 2369, Gmail and Yahoo bulk sender requirements (2024), CAN-SPAM 10-business-day rule]
+  - id: EMAIL-AUTH-003
+    kind: RECOMMENDED
+    category: deliverability
+    severity: high
+    when: ['\b(send\w*|domains?|senders?|from address|campaigns?)\b']
+    unless: ['\b(spf|dkim|dmarc)\b']
+    text: 'Outgoing mail must pass SPF and DKIM and align with the sender domain''s DMARC policy; sending from an unverified domain is refused.'
+    why: 'Unauthenticated mail goes to spam or is rejected, and can be spoofed.'
+    scenarios: [send from a verified domain, send from an unverified domain, DKIM key rotated, DMARC policy p=reject]
+    oracles: [received headers show spf=pass, dkim=pass, dmarc=pass]
+    references: [RFC 7208 SPF, RFC 6376 DKIM, RFC 7489 DMARC]
+  - id: EMAIL-BOUNCE-004
+    kind: QUESTION
+    category: delivery
+    severity: high
+    when: ['\b(send\w*|deliver\w*|bounc\w*|recipients?|campaigns?)\b']
+    unless: ['\b(hard bounce|soft bounce|5\d\d|4\d\d|deferr\w*)\b']
+    text: 'How are permanent (5xx, hard) and temporary (4xx, soft) delivery failures handled: suppression, retry schedule and maximum retry time?'
+    why: 'Retrying hard bounces hurts reputation; giving up on soft bounces loses legitimate mail.'
+    scenarios: [550 user unknown, 421 try again later, deferred for longer than the retry window, delayed bounce after acceptance]
+    oracles: [hard bounces are suppressed, soft bounces are retried on schedule then marked failed]
+    references: [RFC 5321 reply codes, RFC 3464 delivery status notifications]
+  - id: EMAIL-THROTTLE-005
+    kind: QUESTION
+    category: deliverability
+    severity: medium
+    when: ['\b(bulk|campaigns?|broadcast\w*|newsletters?|send\w* to (all|many))\b']
+    unless: ['\b(throttl\w*|rate[- ]limit\w*|warm[- ]?up)\b']
+    text: 'How is sending paced per mailbox provider (throttling, rate limits) and for new sending IPs or domains (warm-up)?'
+    why: 'Large bursts to one provider get throttled or blocked; new IPs without warm-up land in spam.'
+    scenarios: [a provider returns 421 rate limit, a large campaign to one provider, a new sending IP]
+    oracles: [sending slows down on throttling instead of failing, warm-up volumes are respected]
+  - id: EMAIL-ISOLATION-006
+    kind: RECOMMENDED
+    category: isolation
+    severity: high
+    when: ['\b(campaigns?|bulk|broadcast\w*|newsletters?)\b']
+    unless: ['\b(transactional|priority|separate queue)\b']
+    text: 'Transactional email (password resets, one-time codes, receipts) must not be delayed by large marketing campaigns, including another customer''s.'
+    why: 'A big campaign fills the queue and one-time codes arrive too late to use.'
+    scenarios: [send a one-time code during a large campaign from another tenant]
+    oracles: [transactional latency stays within its target during campaigns]
+  - id: EMAIL-DEDUP-007
+    kind: DERIVED
+    category: deduplication
+    severity: high
+    when: ['\b(campaigns?|lists?|bulk|segments?)\b']
+    unless: ['\b(duplicate|dedup\w*|once per (recipient|address|contact))\b']
+    text: 'A recipient in several selected lists or segments receives the campaign once.'
+    why: 'Overlapping lists send the same email several times to one person.'
+    scenarios: [a contact in two lists, the same address with different capitalisation, the same person with two contact records]
+    oracles: [one message per distinct address]
+  - id: EMAIL-PERSONALIZE-008
+    kind: QUESTION
+    category: content
+    severity: medium
+    when: ['\b(personali[sz]\w*|merge (fields?|tags?)|\{\{|first name|template\w*)\b']
+    unless: ['\b(fallback|default value|missing field)\b']
+    text: 'What is shown when a personalisation field is empty or missing, and how is it guaranteed that one recipient''s data never appears in another''s email?'
+    why: 'Blank greetings, raw template tags, or another person''s details in an email.'
+    scenarios: [a contact with no first name, a field with special characters, concurrent sends with different data]
+    oracles: [no raw template tags in the sent email, each email contains only its recipient's data]
+  - id: EMAIL-RENDER-009
+    kind: RECOMMENDED
+    category: compatibility
+    severity: medium
+    when: ['\b(templates?|html|design\w*|layout\w*|campaigns?|newsletters?)\b']
+    unless: ['\b(outlook|gmail|rendering|email clients?)\b']
+    text: 'Check rendering in the main email clients (Gmail, Outlook desktop and web, Apple Mail, mobile) and in dark mode, with a plain-text part.'
+    why: 'Layouts that look right in the editor break in Outlook or on phones.'
+    scenarios: [render in each major client, dark mode, images blocked]
+    oracles: [content and links readable in every client, plain-text part present]
+  - id: EMAIL-TRACKING-010
+    kind: ASSUMPTION
+    category: analytics
+    severity: low
+    when: ['\b(opens?|open rate|clicks?|tracking|analytics|reports?)\b']
+    unless: ['\b(apple mail privacy|machine opens?|bot clicks?|link scanner)\b']
+    text: 'Open and click counts are approximate; privacy proxies (such as Apple Mail Privacy Protection) and security scanners create opens and clicks people did not make.'
+    why: 'Reports and automations that trust raw opens trigger on machine activity.'
+    scenarios: [a proxied open, a link-scanner click, a real click]
+    oracles: [machine activity is flagged or excluded where the product says so]
+  - id: EMAIL-INBOUND-011
+    kind: QUESTION
+    category: inbound
+    severity: medium
+    when: ['\b(repl(y|ies)|inbound|threads?|conversations?|receive\w* emails?)\b']
+    unless: ['\b(mime|in-reply-to|references header|threading)\b']
+    text: 'How are replies matched to the right conversation and customer (In-Reply-To and References headers), and how are attachments, auto-replies and bounces among replies handled?'
+    why: 'Replies land in the wrong conversation or tenant; auto-replies trigger loops.'
+    scenarios: [a reply with quoted history, an out-of-office auto-reply, a reply with attachments, a reply to an old message]
+    oracles: [each reply attaches to its own conversation in its own account, auto-replies don't loop]
+    references: [RFC 5322 message headers, RFC 3834 auto-replies]
+  - id: EMAIL-ATTACH-012
+    kind: QUESTION
+    category: content
+    severity: medium
+    when: ['\battach\w*\b']
+    unless: ['\b(max\w* (attachment|file) size|virus|malware|file types?)\b']
+    text: 'What are the attachment size and type limits, and are attachments scanned for malware?'
+    why: 'Large attachments are rejected by receiving servers; unscanned files spread malware under the customer''s name.'
+    scenarios: [an attachment at the size limit, a blocked file type, an infected test file (EICAR)]
+    oracles: [oversized or blocked files are refused before sending]
+  - id: EMAIL-SENDER-013
+    kind: OBLIGATION
+    category: compliance
+    severity: high
+    when: ['\b(campaigns?|marketing|newsletters?|promotion\w*)\b']
+    unless: ['\b(physical (postal )?address|sender identit\w*)\b']
+    text: 'Commercial email must identify the sender and include a valid physical postal address, with no misleading subject lines or headers.'
+    why: 'Missing sender identity breaks anti-spam law.'
+    scenarios: [a campaign without a postal address in the footer]
+    oracles: [sending is refused or the footer is added automatically]
+    references: [CAN-SPAM Act, CASL]
+  - id: EMAIL-ACCEPTED-014
+    kind: DERIVED
+    category: delivery
+    severity: high
+    when: ['\b(send\w*|deliver\w*)\b']
+    unless: ['\b(delivery (status|state)|accepted by the (provider|receiving server|server))\b']
+    text: "\"Sent\" means a known delivery state: accepting a request (HTTP 202) only queues it; the message must then be accepted by the receiving server or end in a recorded failure."
+    why: 'An API that answers 202 can drop the message later; only the delivery record proves it was sent.'
+    scenarios: [request accepted then the worker crashes, connection lost after the message was transmitted, provider accepts then bounces later]
+    oracles: [every accepted request ends in delivered, bounced or failed, never stays pending]

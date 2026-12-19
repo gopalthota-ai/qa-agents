@@ -161,7 +161,7 @@ def _framework(test_ids: list[str]) -> str | None:
 
 
 def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: list[RequirementTrace], doc_questions: list[str],
-          decisions: list[Any], existing_tests: list[str], no_code: bool = False, slos: dict | None = None) -> PrdStrategy:
+          decisions: list[Any], existing_tests: list[str], no_code: bool = False, slos: dict | None = None, completeness: Any = None) -> PrdStrategy:
     """`no_code`: the product has only requirements so far; tools and endpoints are left for when its code is attached."""
     dec = {} if no_code else {d.capability_id: (d.model_dump() if hasattr(d, "model_dump") else d) for d in decisions}
     testable = [r for r in reqs if r.testable is not False]
@@ -305,6 +305,14 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
 
     # entry and exit
     questions = [*doc_questions, *[f"{r.id}: {q}" for r in reqs for q in r.questions]]
+    gaps = list(getattr(completeness, "items", []) or [])
+    questions += [f"{', '.join(i.requirement_ids)}: {i.text}" for i in gaps if i.kind in ("QUESTION", "CONTRADICTION")]
+    for i in gaps:
+        if i.kind == "OBLIGATION" and i.severity in ("critical", "high"):
+            risks.append(PrdRisk(risk=f"Possible obligation not addressed in the PRD: {i.text}", requirement_ids=i.requirement_ids,
+                                 mitigation="confirm whether it applies (legal or compliance review); if it does, add it as a requirement and test it"))
+        if i.kind == "CONTRADICTION":
+            risks.append(PrdRisk(risk=i.text, requirement_ids=i.requirement_ids, mitigation="resolve the contradiction before testing"))
     entry = (["the code is written and the repository is attached, so tests can be mapped and generated"] if no_code else []) + \
         ["the build is deployed to the test environment", "test data and stubs are in place"]
     if questions:

@@ -224,6 +224,34 @@ class SpecialistPlan(QAModel):
     assumptions: list[str] = Field(default_factory=list)
 
 
+class CompletenessItem(QAModel):
+    """Something the PRD does not say but a reviewer would raise. `kind` keeps inference honest:
+    DERIVED       follows logically from an explicit requirement (tested as part of it)
+    RECOMMENDED   good practice for this kind of product; the product owner decides
+    QUESTION      the PRD must answer it before the behaviour can be tested
+    OBLIGATION    an external rule (law, standard, provider policy) that may apply: needs human or legal confirmation
+    ASSUMPTION    what the test plan assumes until someone says otherwise
+    CONTRADICTION two requirements cannot both hold"""
+    id: str
+    kind: Literal["DERIVED", "RECOMMENDED", "QUESTION", "OBLIGATION", "ASSUMPTION", "CONTRADICTION"]
+    category: str                       # deduplication, consent, concurrency, recovery, billing, scheduling, cancellation, isolation, privacy...
+    severity: Literal["critical", "high", "medium", "low"] = "medium"
+    text: str                           # the missing requirement, recommendation, obligation or question, in plain words
+    why: str = ""                       # what goes wrong if it stays unspecified
+    requirement_ids: list[str] = Field(default_factory=list)   # the explicit requirements that raised it
+    source: str = ""                    # the rule that raised it, e.g. "core:bulk-dedup" or "email:EMAIL-SUPPRESSION-001"
+    scenarios: list[str] = Field(default_factory=list)          # test scenarios once it is decided
+    oracles: list[str] = Field(default_factory=list)            # how a test can tell it holds
+    references: list[str] = Field(default_factory=list)         # standards, laws, RFCs, provider policies
+
+
+class CompletenessReview(QAModel):
+    """What the PRD forgot: derived requirements, recommendations, open questions, obligations, assumptions and contradictions."""
+    domains: list[str] = Field(default_factory=list)            # domain packs that apply, e.g. ["core", "email"]
+    items: list[CompletenessItem] = Field(default_factory=list)
+    summary: str = ""
+
+
 class PrdStrategy(QAModel):
     """Test strategy for a requirements document, written around the requirements (see qa_core/prd_strategy.py)."""
     summary: str = ""
@@ -388,6 +416,7 @@ class QualityPackage(QAModel):
     requirement_review: dict[str, Any] = Field(default_factory=dict)   # document-level questions and gaps
     traceability: list[RequirementTrace] = Field(default_factory=list)
     prd_strategy: PrdStrategy | None = None
+    completeness: CompletenessReview | None = None
     test_cases: list[TestCase] = Field(default_factory=list)
     coverage_matrix: dict[str, Any] = Field(default_factory=dict)
     domain_plans: list[DomainPlan] = Field(default_factory=list)
