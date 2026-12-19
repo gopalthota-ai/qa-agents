@@ -609,9 +609,11 @@ def _postprocess(kernel, plugin, bundle, env, pkg, repo_root, plan, results, job
                       fresh_data=fresh_data if plugin.meta.id == "pytest" else None, tests_started=tests_started)
         c = classify(r, generated=generated, policy_test=bool(meta and meta.get("policy")), exit_code=exit_code, stderr=stderr if r.status == StepStatus.ERROR else "",
                      evidence=ev)
+        failed_src = _failure_source(bundle, repo_root, r.test_id, generated) if r.status != StepStatus.PASS else None
         if c.failure_class in (FailureClass.UNKNOWN, FailureClass.INCONCLUSIVE) and r.status != StepStatus.PASS:
-            c = classify_with_model(ctx, c, r, source)
+            c = classify_with_model(ctx, c, r, failed_src)
         if r.status != StepStatus.PASS:
+            c.test_source = failed_src            # kept with the run, so a label recorded later carries what the classifier saw
             report.classifications.append(c)
         # bounded repair only for test mistakes the evidence confirms: a suspected or inconclusive failure is never "repaired" away
         if c.failure_class == FailureClass.TEST_DEFECT and c.confirmed and generated and opts.repair and src_path and source is not None and ctx.gateway is not None:
@@ -695,23 +697,31 @@ def _run_mutation(kernel, svc, snap, pkg, plugin, bundle: Bundle, env, repo_root
 
 def _function_source(bundle: Bundle, test_id: str) -> str | None:
     """Source of one test function (or method) from the bundle, by its pytest node id; None when it is not a generated test."""
+    from qa_core.training import function_source
+
     path = _file_for_test(bundle, test_id)
     src = bundle.files.get(path) if path else None
-    if not src:
+    return function_source(src, base_test_id(test_id)) if src else None
+
+
+def _failure_source(bundle: Bundle, repo_root: Path | None, test_id: str, generated: bool) -> str | None:
+    """The failed test's source as the classifier model sees it and labels keep: from the bundle for generated tests,
+    from the repository (as the run checked it out) for existing ones."""
+    from qa_core.training import failing_test_source, test_file_of
+
+    if generated:
+        path = _file_for_test(bundle, test_id)
+        return failing_test_source(bundle.files.get(path) if path else None, test_id)
+    rel = test_file_of(test_id)
+    if not rel or repo_root is None:
         return None
-    name = base_test_id(test_id).split("::")[-1].split("[")[0]
-    lines = src.splitlines()
-    for i, ln in enumerate(lines):
-        m = re.match(r"(\s*)(?:async\s+)?def " + re.escape(name) + r"\b", ln)
-        if m:
-            indent = len(m.group(1))
-            body = [ln]
-            for nxt in lines[i + 1:]:
-                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent and not nxt.lstrip().startswith((")", "]", "}")):
-                    break
-                body.append(nxt)
-            return "\n".join(body)
-    return None
+    f = (repo_root / rel).resolve()
+    if not f.is_relative_to(repo_root.resolve()) or not f.is_file():
+        return None
+    try:
+        return failing_test_source(f.read_text(errors="replace"), test_id)
+    except OSError:
+        return None
 
 
 def _repair_loop(kernel, plugin, bundle, env, pkg, repo_root, plan, result, src_path, source, ctx, digest_text, opts, report, cap_of_job, log):
