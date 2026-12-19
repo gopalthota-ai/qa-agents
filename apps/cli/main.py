@@ -1101,5 +1101,157 @@ def export_confluence(product: str, package: str, space: str, parent_id: str | N
     pkg, _ = _pkg_and_report(product, package, None)
     console.print(Confluence(space, parent_id).publish(f"Quality package: {pkg.changeset.title or pkg.run_id}", render_package(pkg)))
 
+
+# -- models: share local models with a hosted server; fine-tune them on qa-agents' own work --------------------------
+models_app = typer.Typer(help="Share local models behind API keys; build training data and fine-tune local models")
+models_key_app = typer.Typer(help="API keys for `qa models share`")
+models_app.add_typer(models_key_app, name="key")
+app.add_typer(models_app, name="models")
+TRAIN_BASE = "mlx-community/Qwen3-8B-4bit"
+
+
+@models_app.command("share")
+def models_share(host: str = "127.0.0.1", port: int = 11500,
+                 model: Annotated[list[str] | None, typer.Option("--model", help="model to share (repeat); default: the models config/models.yaml routes to")] = None,
+                 upstream: str = "http://127.0.0.1:11434", concurrency: int = 2, queue: int = 8,
+                 keys_file: Path | None = None,
+                 allow_public: Annotated[bool, typer.Option(help="allow a public address; only behind a TLS tunnel")] = False) -> None:
+    """Serve local Ollama models to a hosted qa-agents server, behind API keys (Ollama itself stays on localhost)."""
+    import logging
+
+    import uvicorn
+
+    from qa_core.model_gateway import load_config
+    from qa_core.model_gateway.share import DEFAULT_KEYS, KeyStore, ShareConfig, create_app, host_is_private
+
+    if not host_is_private(host) and not allow_public:
+        console.print(f"[red]{host} is a public address.[/red] Share over a private network (a Tailscale 100.x address) or put a TLS tunnel in front "
+                      "and pass --allow-public.")
+        raise typer.Exit(2)
+    keys = KeyStore(keys_file or DEFAULT_KEYS)
+    if not keys.names():
+        console.print("[red]no API keys yet.[/red] Create one first: qa models key create <name>")
+        raise typer.Exit(2)
+    models = list(model or sorted({r.model for r in load_config().roles.values() if r.provider == "local-ollama"}))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    console.print(f"sharing {', '.join(models)} at http://{host}:{port} for {len(keys.names())} key(s); Ollama at {upstream} stays private")
+    uvicorn.run(create_app(ShareConfig(upstream=upstream, models=models, concurrency=concurrency, queue=queue), keys), host=host, port=port, log_level="warning")
+
+
+@models_key_app.command("create")
+def models_key_create(name: str, keys_file: Path | None = None) -> None:
+    """Create a key for one hosted server or person (shown once; stored hashed)."""
+    from qa_core.model_gateway.share import DEFAULT_KEYS, KeyStore
+    key = KeyStore(keys_file or DEFAULT_KEYS).create(name)
+    console.print(f"key for {name} (shown once, set it as QA_SHARED_API_KEY on the hosted server): [bold]{key}[/bold]")
+
+
+@models_key_app.command("list")
+def models_key_list(keys_file: Path | None = None) -> None:
+    from qa_core.model_gateway.share import DEFAULT_KEYS, KeyStore
+    for n in KeyStore(keys_file or DEFAULT_KEYS).names():
+        console.print(n)
+
+
+@models_key_app.command("revoke")
+def models_key_revoke(name: str, keys_file: Path | None = None) -> None:
+    from qa_core.model_gateway.share import DEFAULT_KEYS, KeyStore
+    console.print(f"revoked {KeyStore(keys_file or DEFAULT_KEYS).revoke(name)} key(s) named {name}")
+
+
+@models_app.command("label")
+def models_label(product: str, execution: str, test_id: str, label: str,
+                 reason: Annotated[str, typer.Option(help="why: the fact that decides it")],
+                 by: Annotated[str, typer.Option(help="who decided")]) -> None:
+    """Record what really caused a failing test. These labels are the most valuable training examples."""
+    from qa_core.schemas import ExecutionReport
+    from qa_core.training import record_label
+
+    hit = next((WORKSPACE / "products" / product).rglob(f"{execution}.json"), None)
+    if hit is None:
+        console.print(f"[red]execution {execution} not found[/red]")
+        raise typer.Exit(2)
+    rep = ExecutionReport.model_validate_json(hit.read_text())
+    res = next((r for r in rep.results if r.test_id == test_id), None)
+    if res is None:
+        console.print(f"[red]{test_id} is not in {execution}[/red]")
+        raise typer.Exit(2)
+    try:
+        record_label(WORKSPACE, test_id=test_id, status=str(res.status), message=res.message, label=label.upper(), reason=reason, by=by, execution_id=execution)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from None
+    console.print(f"labelled {test_id} as {label.upper()}")
+
+
+@models_app.command("training-data")
+def models_training_data(out: Path = Path(".qa/training/classifier"),
+                         dataset: Annotated[list[Path] | None, typer.Option("--dataset", help="labelled failure folder (repeat)")] = None,
+                         include_runs: Annotated[bool, typer.Option(help="add run classifications the evidence confirmed")] = False) -> None:
+    """Failure-classifier training data: train / valid / test JSONL in chat format, from your labels and labelled datasets."""
+    from qa_core.training import export_classifier, from_datasets, from_labels, from_runs
+
+    folders = list(dataset or [p for p in (Path("benchmarks/dev/failures"), Path("benchmarks/validation/failures")) if p.is_dir()])
+    examples = [*from_labels(WORKSPACE), *from_datasets(folders), *(from_runs(WORKSPACE) if include_runs else [])]
+    s = export_classifier(out, examples)
+    console.print(f"{s['examples']} examples ({', '.join(f'{k} {v}' for k, v in s['origins'].items())}) -> {out}: "
+                  f"train {s['by_split']['train']}, valid {s['by_split']['valid']}, test {s['by_split']['test']}")
+    if s["by_split"]["train"] < 200:
+        console.print("[yellow]under 200 training examples: expect little gain over the base model. Label more failures with `qa models label`.[/yellow]")
+
+
+@models_app.command("train")
+def models_train(data: Path = Path(".qa/training/classifier"), base: str = TRAIN_BASE, out: Path = Path(".qa/models/classifier-lora"),
+                 iters: int = 300, batch_size: int = 2, num_layers: int = 16, learning_rate: float = 1e-5) -> None:
+    """Fine-tune a LoRA adapter on the training data with MLX (Apple silicon). The base model downloads on first use."""
+    import subprocess
+    import sys
+
+    for split in ("train", "valid"):
+        if not (data / f"{split}.jsonl").exists() or not (data / f"{split}.jsonl").read_text().strip():
+            console.print(f"[red]{data / (split + '.jsonl')} is missing or empty: run qa models training-data first[/red]")
+            raise typer.Exit(2)
+    cmd = [sys.executable, "-m", "mlx_lm", "lora", "--model", base, "--train", "--data", str(data), "--adapter-path", str(out), "--iters", str(iters),
+           "--batch-size", str(batch_size), "--num-layers", str(num_layers), "--learning-rate", str(learning_rate), "--mask-prompt",
+           "--max-seq-length", "4096", "--grad-checkpoint", "--steps-per-eval", str(max(25, iters // 6))]
+    console.print(" ".join(cmd))
+    code = subprocess.run(cmd, check=False).returncode
+    if code:
+        raise typer.Exit(code)
+    (out / "qa-training.json").write_text(json.dumps({"base": base, "data": str(data), "iters": iters}, indent=1))
+    console.print(f"adapter saved to {out}. Next: qa models serve-trained, then qa models eval-classifier --model local-mlx/{base}")
+
+
+@models_app.command("serve-trained")
+def models_serve_trained(adapter: Path = Path(".qa/models/classifier-lora"), base: str | None = None, port: int = 8081) -> None:
+    """Serve the base model with the fine-tuned adapter on 127.0.0.1 (OpenAI-compatible), for the `local-mlx` provider."""
+    import subprocess
+    import sys
+
+    meta = adapter / "qa-training.json"
+    base = base or (json.loads(meta.read_text())["base"] if meta.exists() else TRAIN_BASE)
+    cmd = [sys.executable, "-m", "mlx_lm", "server", "--model", base, "--adapter-path", str(adapter), "--host", "127.0.0.1", "--port", str(port),
+           "--chat-template-args", json.dumps({"enable_thinking": False})]
+    console.print(f"serving {base} + {adapter} at http://127.0.0.1:{port}/v1. Use it with QA_MODEL_CLASSIFIER=local-mlx/{base}")
+    raise typer.Exit(subprocess.run(cmd, check=False).returncode)
+
+
+@models_app.command("eval-classifier")
+def models_eval_classifier(data: Path = Path(".qa/training/classifier/test.jsonl"),
+                           model: Annotated[str | None, typer.Option(help="provider/model to evaluate, e.g. local-ollama/qwen3:8b or local-mlx/<base>")] = None,
+                           limit: int | None = None) -> None:
+    """Accuracy of a classifier model on the held-back test split, to compare the base and the fine-tuned model."""
+    from qa_core.model_gateway import ModelGateway, load_config
+    from qa_core.training import evaluate_classifier
+
+    if model:
+        os.environ["QA_MODEL_CLASSIFIER"] = model
+    gw = ModelGateway(load_config())
+    gw.config.cache = False
+    r = evaluate_classifier(gw, data, limit)
+    console.print(f"{model or 'configured classifier'}: accuracy {r['accuracy']} on {r['cases']} cases")
+    for k, v in r["wrong"].items():
+        console.print(f"  {k}: {v}")
+
 if __name__ == "__main__":
     app()

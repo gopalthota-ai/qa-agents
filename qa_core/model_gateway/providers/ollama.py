@@ -1,6 +1,7 @@
 """Ollama provider: native /api endpoints (also serves /v1 OpenAI-compatible, but native exposes capabilities)."""
 from __future__ import annotations
 
+import os
 import time
 
 import httpx
@@ -9,10 +10,13 @@ from ..base import CompletionRequest, CompletionResponse, GatewayError, ModelCap
 
 
 class OllamaProvider:
-    def __init__(self, name: str, base_url: str = "http://localhost:11434", timeout: float = 600.0):
+    def __init__(self, name: str, base_url: str = "http://localhost:11434", timeout: float = 600.0, api_key_env: str | None = None):
         self.name = name
         self.base_url = base_url.rstrip("/")
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        # a shared Ollama behind `qa models share` needs a key; a local Ollama needs none
+        key = os.environ.get(api_key_env, "") if api_key_env else ""
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
 
     def healthy(self) -> bool:
         try:

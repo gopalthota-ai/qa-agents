@@ -234,12 +234,9 @@ def classify_with_model(ctx: Any, c: FailureClassification, result: ExecutionRes
         confidence: float = Field(ge=0, le=1)
         reason: str
 
-    system = ("Role: Failure classifier. Given a failing test's message and (optional) source, choose one of PRODUCT_DEFECT, TEST_DEFECT, ENVIRONMENT_FAILURE, "
-              "DATA_ISSUE, INFRASTRUCTURE_FAILURE, CONTRACT_MISMATCH, SPECIFICATION_GAP, UNKNOWN. PRODUCT_DEFECT only when the assertion encodes required behaviour and "
-              "the product violated it. SPECIFICATION_GAP when the requirement does not say what should happen. Prefer UNKNOWN to a guess.")
-    parts = [(f"TEST: {result.test_id}\nSTATUS: {result.status}\nMESSAGE:\n{result.message[:3000]}", True)]
-    if test_source:
-        parts.append((f"TEST SOURCE:\n{test_source[:4000]}", True))
+    from qa_core.training import CLASSIFIER_SYSTEM, classifier_parts
+    system = CLASSIFIER_SYSTEM
+    parts = classifier_parts(result.test_id, str(result.status), result.message, test_source)
     out = ctx.structured(Role.CLASSIFIER, Out, system, parts, what="failure classifier")
     if out and out.failure_class == "PRODUCT_DEFECT" and "generated_non_policy_assertion" in c.signals:
         # a new, unreviewed expectation cannot become a defect on the model's word: it stays for review, with the model's reason
