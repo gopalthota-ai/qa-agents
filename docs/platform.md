@@ -74,10 +74,10 @@ maintainer's own minisign or cosign key; the script never creates keys.
 
 ## Still open (decisions for the maintainer)
 
-- **License.** Apache-2.0 was proposed in the plan. No LICENSE file is committed until it is decided.
+- **License.** Decided: the repository is licensed under Apache-2.0, and `LICENSE` is committed.
   `scripts/sbom.py` writes a dependency license review: 188 components, of which 2 are MPL-2.0 and need a
   conscious decision (`certifi`, and one transitive package with a dual expression).
-- **Name and public repository.** The GitHub Action defaults to installing from `gopalthota-ai/qa-agents`,
-  which must exist and be public before external users can use the action.
+- **Name and public repository.** Done: the repository is public at `gopalthota-ai/qa-agents`, so external
+  users can use the GitHub Action, which installs from it by default.
 - **Hosting.** The deployment for aiagentgalaxy.ai is prepared, not performed. Choosing a host and pointing
   DNS are operator steps; see `deployment/README.md`.
