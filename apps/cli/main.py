@@ -959,7 +959,9 @@ def api_token(workspace: str, name: str, role: str = "member", root: Path = Path
 
 @app.command("serve")
 def serve(host: str = "127.0.0.1", port: int = 8080, root: Path = Path(".qa-server"), portal: bool = False, allow_local_paths: bool = True,
-          workspace: str = "default") -> None:
+          workspace: str = "default",
+          no_auth: Annotated[bool, typer.Option("--no-auth", help="skip the token check (localhost only, not with --portal); "
+                                                "requests without a token act as admin of `workspace`")] = False) -> None:
     """Run the API + web UI (http://host:port/agents/qa/). On first start an admin token is created for `workspace` and printed once."""
     import os as _os
 
@@ -977,8 +979,18 @@ def serve(host: str = "127.0.0.1", port: int = 8080, root: Path = Path(".qa-serv
         _os.environ["QA_API_ALLOW_LOCAL_PATHS"] = "1"
     if portal:
         _os.environ["QA_PORTAL"] = "1"
+    if no_auth:
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            console.print("[red]--no-auth is for local use only: bind to 127.0.0.1[/red]")
+            raise typer.Exit(2)
+        if portal:
+            console.print("[red]--no-auth cannot be combined with --portal[/red]")
+            raise typer.Exit(2)
+        _os.environ["QA_API_NO_AUTH"] = "1"
+        _os.environ["QA_API_NO_AUTH_WORKSPACE"] = workspace
+        console.print(f"[yellow]no-auth mode: requests from this machine act as admin of workspace '{workspace}' without a token[/yellow]")
     store = TokenStore(root)
-    if not store.path.exists():
+    if not no_auth and not store.path.exists():
         console.print(f"admin token for workspace '{workspace}' (shown once): [bold]{store.create(workspace, 'admin', 'admin')}[/bold]")
     if host not in ("127.0.0.1", "localhost") and allow_local_paths:
         console.print("[yellow]local-path onboarding is enabled on a non-local interface; use --no-allow-local-paths for shared servers[/yellow]")

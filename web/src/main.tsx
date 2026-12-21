@@ -49,7 +49,8 @@ function App() {
   const [who, setWho] = useState<{ workspace: string; name: string; role: string } | null>(null);
   const route = useHash();
   useEffect(() => {
-    if (getToken()) api("/whoami").then(setWho).catch(() => setToken(""));
+    // With a token, or on a local server started with `qa serve --no-auth`, whoami succeeds and the sign-in form is skipped.
+    api("/whoami").then(setWho).catch(() => setToken(""));
   }, []);
   if (!who) return <Login onOk={setWho} />;
   const [top, pid, sub, id] = route;
@@ -75,7 +76,7 @@ function App() {
         <a href="#/settings">Settings</a>
         <div className="who">
           {who.name} · {who.workspace} · {who.role}
-          <button className="link" onClick={() => (setToken(""), setWho(null))}>sign out</button>
+          {getToken() && <button className="link" onClick={() => (setToken(""), setWho(null))}>sign out</button>}
         </div>
       </nav>
       <main>{page}</main>
