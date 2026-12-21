@@ -9,7 +9,9 @@ Configuration (environment):
   QA_PORTAL                   1 to serve the portal shell at /
   QA_API_EXECUTION            enabled | disabled (default enabled; hosted multi-tenant deployments set disabled unless the sandbox host runs an
                               isolating runtime such as gVisor: executing other people's repositories needs more than a shared Docker socket)
-  QA_UI_DIST                  built web UI directory; default <repo>/web/dist"""
+  QA_UI_DIST                  built web UI directory; default <repo>/web/dist
+  QA_API_NO_AUTH              1 to skip the token check for requests from this machine (set by `qa serve --no-auth`; local use only)
+  QA_API_NO_AUTH_WORKSPACE    workspace used when no token is sent in no-auth mode; default `default`"""
 from __future__ import annotations
 
 import json
@@ -21,7 +23,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -46,10 +48,23 @@ jobs = JobManager(int(os.environ.get("QA_API_MAX_JOBS", "2")))
 
 
 # -- auth and workspace scoping ------------------------------------------------------------------------
-def principal(authorization: Annotated[str | None, Header()] = None) -> Principal:
-    if not authorization or not authorization.lower().startswith("bearer "):
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def no_auth() -> bool:
+    """Local no-auth mode: on only when `qa serve --no-auth` set it, and never together with the portal."""
+    return os.environ.get("QA_API_NO_AUTH") == "1" and os.environ.get("QA_PORTAL") != "1"
+
+
+def principal(request: Request, authorization: Annotated[str | None, Header()] = None) -> Principal:
+    token = authorization.split(" ", 1)[1].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+    if not token and no_auth():
+        if not request.client or request.client.host not in LOOPBACK:
+            raise HTTPException(401, "no-auth mode accepts requests from this machine only")
+        return Principal(os.environ.get("QA_API_NO_AUTH_WORKSPACE", "default"), "local", "admin")
+    if not token:
         raise HTTPException(401, "missing bearer token")
-    p = tokens.resolve(authorization.split(" ", 1)[1].strip())
+    p = tokens.resolve(token)
     if p is None:
         raise HTTPException(401, "invalid token")
     return p
@@ -145,7 +160,8 @@ async def _value_error(_req, exc: ValueError):
 # -- meta ------------------------------------------------------------------------------------------------
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "ui": UI_DIST.exists(), "portal": os.environ.get("QA_PORTAL") == "1", "execution": os.environ.get("QA_API_EXECUTION", "enabled")}
+    return {"status": "ok", "ui": UI_DIST.exists(), "portal": os.environ.get("QA_PORTAL") == "1", "execution": os.environ.get("QA_API_EXECUTION", "enabled"),
+            "auth": "none" if no_auth() else "token"}
 
 
 @app.get("/api/v1/whoami")
