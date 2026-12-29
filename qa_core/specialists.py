@@ -472,15 +472,24 @@ def ai_quality(reqs: list[Requirement]) -> SpecialistPlan:
     plan.verdict, plan.verdict_why = "NEEDED", "the PRD includes model-generated output shown to users or acted on"
     plan.model = [SpecialistItem(title="Ungrounded or wrong output", requirement_ids=ai, test="evaluation set with expected facts"),
                   SpecialistItem(title="Prompt injection through user or outside content", requirement_ids=ai, test="adversarial inputs that try to change instructions"),
-                  SpecialistItem(title="Unsafe or off-policy content", requirement_ids=ai, test="forbidden-output checks")]
+                  SpecialistItem(title="Unsafe or off-policy content", requirement_ids=ai, test="forbidden-output checks"),
+                  SpecialistItem(title="Model quality drops after a model, prompt or setting change", requirement_ids=ai,
+                                 test="score the evaluation set against the last accepted run"),
+                  SpecialistItem(title="Inconsistent or biased answers", requirement_ids=ai, test="repeated runs and accuracy by user group")]
     plan.tests = [SpecialistTest(name="Evaluation suite", why="model output can't be checked with exact asserts", how="promptfoo/DeepEval: expected and forbidden outputs, scored", priority="P1"),
                   SpecialistTest(name="Prompt injection tests", why="content from users or outside sources can hijack the model", how="adversarial corpus", priority="P1"),
                   SpecialistTest(name="Model regression", why="model or prompt changes silently change quality", how="re-run the evaluation suite on every prompt or model change", priority="P2",
-                                 stage="CI on every change")]
+                                 stage="CI on every change"),
+                  SpecialistTest(name="Consistency and bias", why="the same input can get different answers, and some user groups can get worse ones",
+                                 how="repeat each evaluation input several times; compare accuracy across user groups", priority="P2"),
+                  SpecialistTest(name="Latency, cost and fallback", why="a slow, costly or unavailable model breaks the feature even when answers are good",
+                                 how="time and cost per request on the evaluation set; tests with the model unavailable", priority="P2")]
     plan.tools = ["promptfoo or DeepEval"]
-    plan.exit_criteria = ["evaluation score at or above the agreed threshold", "no prompt-injection test succeeds"]
-    plan.gaps = ["What does a good output look like (examples), and what must never appear?"]
-    plan.summary = "Model output is evaluated against expected and forbidden content, including injection attempts."
+    plan.exit_criteria = ["evaluation score at or above the agreed threshold and no lower than the last accepted run", "no prompt-injection test succeeds"]
+    plan.gaps = ["What does a good output look like (examples), and what must never appear?",
+                 "What accuracy is good enough, and how much may it drop before a model or prompt change is rejected?"]
+    plan.summary = ("Model output is evaluated against expected and forbidden content, including injection attempts; model quality is "
+                    "scored on every model, prompt or setting change.")
     return plan
 
 
