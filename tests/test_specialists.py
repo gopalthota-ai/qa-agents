@@ -51,6 +51,8 @@ def test_stated_targets_drive_the_performance_plan_and_ai_and_ui_architects_join
     assert perf.verdict == "NEEDED" and any(t.name == "Volume test" for t in perf.tests)
     assert any("300 ms" in m.reference for m in perf.model if "S-1" in m.requirement_ids)       # the PRD's own target wins over the product SLO
     assert p["ai"].verdict == "NEEDED" and any("injection" in t.name.lower() for t in p["ai"].tests)
+    assert {"Model regression", "Consistency and bias", "Latency, cost and fallback"} <= {t.name for t in p["ai"].tests}
+    assert any("last accepted run" in c for c in p["ai"].exit_criteria)
     assert p["ux"].verdict == "NEEDED" and any("WCAG" in t.why for t in p["ux"].tests)
 
 

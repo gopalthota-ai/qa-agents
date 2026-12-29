@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from intelligence.service import IntelligenceService
 from qa_core.orchestration.product_strategy import (
+    MODEL_QUALITY_CAPS,
     FocusItem,
     build_product_strategy,
     load_strategy,
@@ -50,7 +51,10 @@ def test_strategy_from_rules_ranks_real_gaps_and_names_what_the_product_uses(tmp
     assert {"payments", "AI model calls", "scheduled jobs"} <= set(st.facts["uses"])
     titles = [f.title for f in st.focus]
     assert titles[0] == "API tests for every endpoint"
-    assert "Payments" in titles and "AI output quality" in titles
+    assert "Payments" in titles and "AI output quality" in titles and "Model quality" in titles
+    assert titles.index("Model quality") == titles.index("AI output quality") + 1
+    mq = next(f for f in st.focus if f.title == "Model quality")
+    assert "model_regression" in mq.capability_ids and set(mq.capability_ids) <= set(MODEL_QUALITY_CAPS)
     prio = {a.capability_id: a.priority for a in st.areas}
     assert prio["api"] == "must"
     assert prio["hallucination"] == "must"            # the product calls a model: AI quality is required

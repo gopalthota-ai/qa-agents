@@ -297,7 +297,7 @@ def product_strategy(ctx: AgentContext, facts_text: str, decisions_text: str, al
         f.capability_ids = [c for c in f.capability_ids if c in allowed]
         f.cited_nodes = ctx.ground(f.cited_nodes)
     out.summary = ctx.ground_text(out.summary) or out.summary
-    out.focus = [f for f in out.focus if f.capability_ids][:8]
+    out.focus = [f for f in out.focus if f.capability_ids][:10]
     return out
 
 

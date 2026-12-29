@@ -42,6 +42,11 @@ TYPE_FOR_TAG: dict[str, tuple[str, str, str, str, str]] = {
     "ai": ("AI output quality", "model output is relevant, safe and grounded", "evaluation suite with expected and forbidden outputs", "groundedness", "P2"),
     "ui": ("End-to-end (UI)", "a user can complete the flow in the browser", "browser tests of the main journeys", "e2e", "P3"),
 }
+# a requirement tagged `ai` calls for both: what users see (AI output quality) and how good the model itself is (Model quality)
+MODEL_QUALITY = ("Model quality", "the model meets an agreed accuracy bar, answers consistently, and a model, prompt or setting change does not make it worse",
+                 ("a labelled evaluation set scored against the pinned model and every new model, prompt or setting, compared with the last accepted "
+                  "run; repeated runs for consistency; accuracy by user group for bias; latency, cost per request and fallback when the model is down"),
+                 "model_regression", "P2")
 # kind of testing -> (what could go wrong without it, what that would cost if it reached users)
 RISK_IMPACT: dict[str, tuple[str, str]] = {
     "Functional (API)": ("the feature does something other than what the requirement says, or only works on the happy path",
@@ -74,6 +79,9 @@ RISK_IMPACT: dict[str, tuple[str, str]] = {
                    "regulatory or platform penalties, and reputational damage"),
     "AI output quality": ("model output is wrong, unsafe, ungrounded or off-brand",
                           "misleading or harmful content shown to users under the product's name"),
+    "Model quality": (("a new model version, prompt or setting quietly lowers accuracy, answers change from run to run, some user groups get worse "
+                       "results, or the model is slow, costly or down with no fallback"),
+                      "quality drops without anyone noticing until users complain; decisions based on the model are wrong for some users"),
     "End-to-end (UI)": ("the screens don't let a user complete the flow, even though the API works",
                         "users get stuck in the interface; the feature is unusable in practice"),
     "Contract and fuzzing": ("unexpected input crashes the API (500), or responses differ from the API's own description",
@@ -97,9 +105,11 @@ NOT_INCLUDED: dict[str, tuple[str, str]] = {
     "Compatibility": ("no requirement mentions existing clients, formats or data that must keep working", "an API, export format or data model changes"),
     "Compliance": ("no requirement states a disclosure, consent, retention or audit rule", "legal or platform rules apply to the feature"),
     "AI output quality": ("no requirement involves AI or model-generated content", "the feature uses a model to generate or decide"),
+    "Model quality": ("no requirement involves AI or model-generated content", "the feature uses a model to generate or decide"),
     "End-to-end (UI)": ("no requirement describes screens or browser flows", "the PRD includes UI behaviour or designs"),
 }
-ORDER = ["Functional (API)", *[v[0] for v in TYPE_FOR_TAG.values()], "Contract and fuzzing", "Regression"]
+ORDER = ["Functional (API)", *[k for v in TYPE_FOR_TAG.values() for k in ((v[0], MODEL_QUALITY[0]) if v[0] == "AI output quality" else (v[0],))],
+         "Contract and fuzzing", "Regression"]
 MONEY = re.compile(r"\b(pay(ment|s|ing)?|billing|invoice|refund|subscri(be|ption)s?|charge[sd]?|checkout|price|plan upgrade)\b", re.IGNORECASE)
 PERSONAL = re.compile(r"\b(personal data|pii|e-?mail address|phone number|date of birth|address|gdpr|consent)\b", re.IGNORECASE)
 OUTSIDE = re.compile(r"\b(webhooks?|razorpay|stripe|paypal|provider|third[- ]party|external|slack|email|sms|oauth|api of)\b", re.IGNORECASE)
@@ -210,6 +220,8 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
             if t in TYPE_FOR_TAG:
                 kind, proves, how, cap, prio = TYPE_FOR_TAG[t]
                 add(kind, proves, how, cap, prio, r.id, *_quote(r.text, req_mod.TAGS.get(t)))
+        if "ai" in r.tags:
+            add(*MODEL_QUALITY, r.id, *_quote(r.text, req_mod.TAGS["ai"]))
         if TIME.search(r.text) and "schedule" not in r.tags:
             add(*TYPE_FOR_TAG["schedule"][:4], "P2", r.id, *_quote(r.text, TIME))
         f = req_mod.facts_of(r.text)
@@ -231,7 +243,7 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     present = {a.kind for a in approach}
     seen_kinds: set[str] = set()
     not_included = []
-    for kind, _proves, _how, _cap, _prio in TYPE_FOR_TAG.values():
+    for kind, _proves, _how, _cap, _prio in [*TYPE_FOR_TAG.values(), MODEL_QUALITY]:
         if kind in present or kind in seen_kinds:
             continue
         seen_kinds.add(kind)
@@ -266,6 +278,10 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     if by_tag("failure") or OUTSIDE.search(text_all):
         risks.append(PrdRisk(risk="An outside service fails or misbehaves", requirement_ids=sorted({*by_tag("failure"), *[r.id for r in testable if OUTSIDE.search(r.text)]}),
                              mitigation="stub the service; test its errors, timeouts and duplicate deliveries"))
+    if by_tag("ai"):
+        risks.append(PrdRisk(risk="AI output is wrong, unsafe or made up, or a model or prompt change quietly makes it worse", requirement_ids=by_tag("ai"),
+                             mitigation="score a labelled evaluation set on every model, prompt or setting change and block on a drop from the last "
+                                        "accepted run; forbidden-output and prompt-injection tests"))
     if untestable:
         risks.append(PrdRisk(risk="Requirements that can't be tested as written ship untested", requirement_ids=[r.id for r in untestable],
                              mitigation="get the open questions answered before testing starts"))
@@ -297,11 +313,16 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
         data.append("records at each limit: " + "; ".join(f"{rid} {'at least' if k == 'min' else 'at most'} {v} (test {v - 1}, {v}, {v + 1})" for rid, k, v in limits[:6]))
     if MONEY.search(text_all):
         data.append("users on each plan, and a subscription in each state (active, cancelled, expired)")
+    if by_tag("ai"):
+        data.append("a labelled evaluation set for each AI feature: real-looking inputs with expected answers, forbidden outputs and "
+                    "injection attempts, covering each user group and edge case")
     if OUTSIDE.search(text_all):
         data.append("a stub of each outside service, with a known test secret for signatures")
     envs = ["a test environment with the build under test and a throwaway database", "outside services stubbed; no real payments or messages"]
     if any("schedule" in r.tags or TIME.search(r.text) for r in reqs):
         envs.append("a controllable clock for time-based rules")
+    if by_tag("ai"):
+        envs.append("the model version, prompt and settings pinned and recorded with each run, so scores can be compared")
 
     # entry and exit
     questions = [*doc_questions, *[f"{r.id}: {q}" for r in reqs for q in r.questions]]
@@ -321,6 +342,8 @@ def build(title: str, reqs: list[Requirement], cases: list[TestCase], traces: li
     exit_ = [f"every P1 test passes ({len(p1)} requirement{'s' if len(p1) != 1 else ''}: {', '.join(p1)})" if p1 else "every P1 test passes",
              "every testable requirement is covered by relevant, passing tests",
              "no open defect of severity 1 or 2", "failures of P2 tests are fixed or accepted by the product owner"]
+    if by_tag("ai"):
+        exit_.append("the evaluation score meets the agreed bar and is no lower than the last accepted run")
 
     automated = [a.kind for a in approach if a.automated]
     manual = ["exploratory session on the main flows before release"]

@@ -35,6 +35,8 @@ PRIORITY: dict[Classification, Priority] = {
     Classification.UNKNOWN: "unknown", Classification.NOT_APPLICABLE: "not_needed",
 }
 MAX_SEEDS = 5000
+MAX_FOCUS = 10
+MODEL_QUALITY_CAPS = ("model_regression", "rag_evaluation", "non_determinism", "ai_fairness", "ai_latency", "token_cost", "model_failover")
 
 
 class StrategyArea(QAModel):
@@ -148,7 +150,10 @@ def _rules_summary(f: dict, areas: list[StrategyArea]) -> tuple[str, list[FocusI
             ["integration", "idempotency", "data_integrity", "transaction"])
     if "AI model calls" in uses:
         focus.append(FocusItem(title="AI output quality", why="The product calls AI models; check safety, tone and made-up content.",
-                               capability_ids=[c for c in ("hallucination", "guardrails", "prompt_injection", "model_regression") if any(a.capability_id == c and a.priority != "not_needed" for a in areas)]))
+                               capability_ids=[c for c in ("hallucination", "groundedness", "guardrails", "prompt_injection") if any(a.capability_id == c and a.priority != "not_needed" for a in areas)]))
+        focus.append(FocusItem(title="Model quality", why="Score the model on a labelled evaluation set and re-score on every model, prompt or setting "
+                                                         "change; check consistency, bias, latency, cost and fallback when the model is down.",
+                               capability_ids=[c for c in MODEL_QUALITY_CAPS if any(a.capability_id == c and a.priority != "not_needed" for a in areas)]))
     if {"outbound HTTP calls", "scheduled jobs", "background jobs"} & set(uses):
         add("Outside services and background jobs", "Calls to outside services and scheduled jobs must survive timeouts, errors and retries.",
             ["dependency_failure", "retry_timeout", "idempotency"])
@@ -157,7 +162,7 @@ def _rules_summary(f: dict, areas: list[StrategyArea]) -> tuple[str, list[FocusI
     if f["ui_components"] and not frontend_tests:
         add("End-to-end user journeys", f"{f['ui_components']} UI components and no frontend tests.", ["e2e", "accessibility"])
     add("Security scans", "Run secret, dependency and code scans on every change.", ["sast", "secrets_scanning", "dast"])
-    return text, [x for x in focus if x.capability_ids][:8]
+    return text, [x for x in focus if x.capability_ids][:MAX_FOCUS]
 
 
 def build_product_strategy(svc: IntelligenceService, product_id: str, gateway=None) -> ProductStrategy:

@@ -150,7 +150,8 @@ def test_prd_strategy_is_written_around_the_requirements():
     assert kinds["Idempotency"].requirement_ids == ["BL-3"] and kinds["Idempotency"].priority == "P1"
     assert "BL-5" in kinds["Data isolation"].requirement_ids
     assert "BL-4" in kinds["Time and scheduling"].requirement_ids
-    assert "Performance" not in kinds and "AI output quality" not in kinds   # nothing the requirements don't call for
+    assert "Performance" not in kinds and "AI output quality" not in kinds and "Model quality" not in kinds   # nothing the requirements don't call for
+    assert "Model quality" in {x.kind for x in st.not_included}
     assert st.objectives[0].startswith("BL-1: A user can subscribe") and "signature is verified" in st.objectives[0]
     assert any("stub" in d for d in st.test_data) and any("two users" in d for d in st.test_data)
     assert st.matrix["BL-3"] and "Functional (API)" in st.matrix["BL-1"]
@@ -170,3 +171,21 @@ def test_every_kind_of_testing_says_why_and_omissions_are_explained():
     skipped = {x.kind: x for x in st.not_included}
     assert "Performance" in skipped and "response times" in skipped["Performance"].reason and skipped["Performance"].revisit_when
     assert not ({a.kind for a in st.approach} & set(skipped))       # a kind is either in the approach or explained as left out
+
+
+def test_ai_requirements_get_model_quality_as_well_as_output_quality():
+    from qa_core import prd_strategy
+    doc = "# Search\nS-1: The model summarises the top results; the summary must not invent facts.\nS-2: The results page shows a button to save the search.\n"
+    reqs = R.extract(doc, "search.md")
+    for r in reqs:
+        R.review(r, doc)
+    st = prd_strategy.build("Search", reqs, [], [], [], [], [], no_code=True)
+    kinds = [a.kind for a in st.approach]
+    assert "AI output quality" in kinds and "Model quality" in kinds
+    mq = next(a for a in st.approach if a.kind == "Model quality")
+    assert mq.requirement_ids == ["S-1"] and mq.reasons[0].quote and mq.risk and "evaluation set" in mq.how
+    assert "Model quality" in st.matrix["S-1"] and "Model quality" not in st.matrix["S-2"]
+    assert any("model" in r.risk.lower() and r.requirement_ids == ["S-1"] for r in st.risks)
+    assert any("evaluation set" in d for d in st.test_data) and any("pinned" in e for e in st.environments)
+    assert any("last accepted run" in c for c in st.exit_criteria)
+    assert "Model quality" not in {x.kind for x in st.not_included}
